@@ -37,10 +37,12 @@ from isaaclab.envs import DirectRLEnv
 from isaaclab.managers import (
     CommandManager,
     CurriculumManager,
+    ManagerTermBase,
     SceneEntityCfg,
 )
 from isaaclab.utils import noise as noise_utils
 from isaaclab.utils import modifiers
+from isaaclab.utils import string as string_utils
 from isaaclab.utils.buffers import CircularBuffer
 
 if TYPE_CHECKING:
@@ -228,6 +230,19 @@ def _to_tensor_scale(scale, device: str) -> torch.Tensor | None:
     return torch.tensor(scale, dtype=torch.float, device=device)
 
 
+def _instantiate_manager_term(term_cfg, env):
+    """Instantiate class-based terms exactly once, matching ManagerBase."""
+    if inspect.isclass(term_cfg.func):
+        if not issubclass(term_cfg.func, ManagerTermBase):
+            raise TypeError(f"term function {term_cfg.func} is not a ManagerTermBase")
+        term_cfg.func = term_cfg.func(cfg=term_cfg, env=env)
+    return term_cfg.func
+
+
+def _callable_name(func) -> str:
+    return getattr(func, "__name__", func.__class__.__name__)
+
+
 # =============================================================================
 # Main env
 # =============================================================================
@@ -296,6 +311,18 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
         self.robot = self.scene["robot"]
 
         # ----- Action buffers -----
+        action_joint_ids, self._action_joint_names = self.robot.find_joints(
+            self.cfg.action_joint_names, preserve_order=False, as_proxy=True
+        )
+        if len(action_joint_ids) != self.cfg.action_space:
+            raise RuntimeError(
+                f"resolved {len(action_joint_ids)} action joints, but action_space is {self.cfg.action_space}: "
+                f"{self._action_joint_names}"
+            )
+        self._action_joint_ids = action_joint_ids.torch
+        if len(action_joint_ids) == self.robot.num_joints:
+            self._action_joint_ids = slice(None)
+
         # Match ``ActionManager.process_action`` + ``JointPositionAction``:
         # both ``_raw_actions`` (= ActionManager.action) and ``_prev_action``
         # (= ActionManager.prev_action) are needed for action_rate_l2 reward
@@ -306,7 +333,21 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
         self._processed_actions = torch.zeros_like(self._raw_actions)
         # ``data.default_joint_pos`` is a wp.array even on PhysX backend in
         # IsaacLab 3.0 (unified storage); ``wp.to_torch`` is zero-copy.
-        self._default_joint_pos = wp.to_torch(self.robot.data.default_joint_pos).clone()
+        self._default_joint_pos = wp.to_torch(self.robot.data.default_joint_pos)[
+            :, self._action_joint_ids
+        ].clone()
+        if isinstance(self.cfg.action_scale, (float, int)):
+            self._action_scale = float(self.cfg.action_scale)
+        elif isinstance(self.cfg.action_scale, dict):
+            self._action_scale = torch.ones(self.num_envs, self.cfg.action_space, device=self.device)
+            indices, _, values = string_utils.resolve_matching_names_values(
+                self.cfg.action_scale, self._action_joint_names
+            )
+            self._action_scale[:, indices] = torch.tensor(values, device=self.device)
+        else:
+            raise ValueError(
+                f"Unsupported action_scale type: {type(self.cfg.action_scale)}. Expected float or dict."
+            )
         # Resolve the per-joint action clip into a (1, num_joints, 2) tensor
         # so it broadcasts over envs (matches JointAction._clip layout in
         # joint_actions.py:155-163 conceptually; we collapse the per-joint
@@ -470,7 +511,7 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
         # behavioural parity with the Manager version.
         self._prev_action.copy_(self._raw_actions)
         self._raw_actions.copy_(actions)
-        self._processed_actions.copy_(self._raw_actions * self.cfg.action_scale + self._default_joint_pos)
+        self._processed_actions.copy_(self._raw_actions * self._action_scale + self._default_joint_pos)
         if self._action_clip_min is not None:
             self._processed_actions.clamp_(min=self._action_clip_min, max=self._action_clip_max)
 
@@ -481,7 +522,9 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
         # are targeted, Manager goes through the indexed setter with
         # ``joint_ids=slice(None)``; keeping the same API path reduces one
         # possible source of Manager/Direct semantic drift.
-        self.robot.set_joint_position_target_index(target=self._processed_actions, joint_ids=slice(None))
+        self.robot.set_joint_position_target_index(
+            target=self._processed_actions, joint_ids=self._action_joint_ids
+        )
 
     # =========================================================================
     # Reward dispatch (replaces RewardManager)
@@ -637,6 +680,9 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
             if "interval" in self.event_manager.available_modes:
                 self.event_manager.apply(mode="interval", dt=self.step_dt)
 
+        for recorder in self.video_recorders:
+            recorder.step()
+
         self.obs_buf = self._get_observations(update_history=True)
 
         if self.cfg.observation_noise_model:
@@ -784,9 +830,10 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
             term_cfg = getattr(rewards_cfg, name, None)
             if term_cfg is None:
                 continue
+            func = _instantiate_manager_term(term_cfg, self)
             params = _resolve_scene_entities(dict(term_cfg.params or {}), self.scene)
-            terms.append((name, term_cfg.func, params, float(term_cfg.weight), term_cfg))
-            print(f"[INFO]   reward.{name}: {term_cfg.func.__name__} weight={term_cfg.weight}")
+            terms.append((name, func, params, float(term_cfg.weight), term_cfg))
+            print(f"[INFO]   reward.{name}: {_callable_name(func)} weight={term_cfg.weight}")
         return terms
 
     def _build_obs_terms(self, group_cfg) -> tuple[list[tuple], dict[str, CircularBuffer]]:
@@ -814,12 +861,15 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
                 "concatenate_terms",
                 "history_length",
                 "flatten_history_dim",
+                "history_order",
                 "concatenate_dim",
             ):
                 continue
             term_cfg = getattr(group_cfg, name, None)
             if term_cfg is None:
                 continue
+
+            func = _instantiate_manager_term(term_cfg, self)
 
             # Apply group-level overrides (mirrors ObservationManager
             # ``_prepare_terms`` lines 548-553).
@@ -832,7 +882,7 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
             params = _resolve_scene_entities(dict(term_cfg.params or {}), self.scene)
             scale_t = _to_tensor_scale(term_cfg.scale, self.device)
 
-            obs_dims = tuple(term_cfg.func(self, **params).shape)
+            obs_dims = tuple(func(self, **params).shape)
 
             if term_cfg.modifiers is not None:
                 for modifier_cfg in term_cfg.modifiers:
@@ -870,7 +920,7 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
                 self._obs_class_instances.append(term_cfg.noise.func)
                 noise_cfg = term_cfg.noise
 
-            terms.append((name, term_cfg.func, params, scale_t, noise_cfg, term_cfg.modifiers, term_cfg))
+            terms.append((name, func, params, scale_t, noise_cfg, term_cfg.modifiers, term_cfg))
 
             # Per-term CircularBuffer when history is enabled.  ``max_len`` of
             # the buffer is the history depth; the env writes the latest obs
@@ -882,7 +932,7 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
                 )
 
             print(
-                f"[INFO]   obs.{name}: {term_cfg.func.__name__}"
+                f"[INFO]   obs.{name}: {_callable_name(func)}"
                 f"{' history=' + str(term_cfg.history_length) if term_cfg.history_length else ''}"
             )
         return terms, history_bufs
@@ -893,7 +943,8 @@ class UnitreeVelocityDirectEnv(DirectRLEnv):
             term_cfg = getattr(term_cfg_obj, name, None)
             if term_cfg is None:
                 continue
+            func = _instantiate_manager_term(term_cfg, self)
             params = _resolve_scene_entities(dict(term_cfg.params or {}), self.scene)
-            terms.append((name, term_cfg.func, params, bool(term_cfg.time_out)))
-            print(f"[INFO]   termination.{name}: {term_cfg.func.__name__} time_out={term_cfg.time_out}")
+            terms.append((name, func, params, bool(term_cfg.time_out)))
+            print(f"[INFO]   termination.{name}: {_callable_name(func)} time_out={term_cfg.time_out}")
         return terms

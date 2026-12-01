@@ -125,14 +125,29 @@ REGISTER_OBSERVATION(velocity_commands)
 REGISTER_OBSERVATION(gait_phase)
 {
     float period = params["period"].as<float>();
-    float delta_phase = env->step_dt * (1.0f / period);
-
-    env->global_phase += delta_phase;
-    env->global_phase = std::fmod(env->global_phase, 1.0f);
+    float global_phase = std::fmod(env->episode_length * env->step_dt, period) / period;
 
     std::vector<float> obs(2);
-    obs[0] = std::sin(env->global_phase * 2 * M_PI);
-    obs[1] = std::cos(env->global_phase * 2 * M_PI);
+    if (params["command_name"].IsDefined())
+    {
+        auto & joystick = env->robot->data.joystick;
+        const auto cfg = env->cfg["commands"]["base_velocity"]["ranges"];
+        const float lin_x = std::clamp(
+            joystick->ly(), cfg["lin_vel_x"][0].as<float>(), cfg["lin_vel_x"][1].as<float>()
+        );
+        const float lin_y = std::clamp(
+            -joystick->lx(), cfg["lin_vel_y"][0].as<float>(), cfg["lin_vel_y"][1].as<float>()
+        );
+        const float ang_z = std::clamp(
+            -joystick->rx(), cfg["ang_vel_z"][0].as<float>(), cfg["ang_vel_z"][1].as<float>()
+        );
+        if (std::sqrt(lin_x * lin_x + lin_y * lin_y + ang_z * ang_z) < 0.1f)
+        {
+            return obs;
+        }
+    }
+    obs[0] = std::sin(global_phase * 2 * M_PI);
+    obs[1] = std::cos(global_phase * 2 * M_PI);
     return obs;
 }
 

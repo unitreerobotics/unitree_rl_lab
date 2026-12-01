@@ -12,7 +12,7 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import ContactSensorCfg
+from isaaclab.sim import SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
 
 ##
@@ -21,6 +21,8 @@ from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab_physx.physics import PhysxCfg
+from isaaclab_physx.sensors import ContactSensorCfg as PhysXContactSensorCfg
+from isaaclab_tasks.utils import PresetCfg
 
 import unitree_rl_lab.tasks.mimic.mdp as mdp
 from unitree_rl_lab.assets.robots.unitree import UNITREE_G1_29DOF_MIMIC_ACTION_SCALE
@@ -38,6 +40,24 @@ VELOCITY_RANGE = {
     "pitch": (-0.52, 0.52),
     "yaw": (-0.78, 0.78),
 }
+
+
+@configclass
+class PhysicsCfg(PresetCfg):
+    physx: PhysxCfg = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+    default = physx
+
+
+@configclass
+class ContactSensorPresetCfg(PresetCfg):
+    physx: PhysXContactSensorCfg = PhysXContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/.*",
+        history_length=3,
+        track_air_time=True,
+        force_threshold=10.0,
+        debug_vis=True,
+    )
+    default = physx
 
 
 @configclass
@@ -71,9 +91,7 @@ class RobotSceneCfg(InteractiveSceneCfg):
         prim_path="/World/skyLight",
         spawn=sim_utils.DomeLightCfg(color=(0.13, 0.13, 0.13), intensity=1000.0),
     )
-    contact_forces = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/.*", history_length=3, track_air_time=True, force_threshold=10.0, debug_vis=True
-    )
+    contact_forces: ContactSensorPresetCfg = ContactSensorPresetCfg()
 
 
 ##
@@ -217,6 +235,12 @@ class EventCfg:
 
 
 @configclass
+class EventCfgPreset(PresetCfg):
+    default: EventCfg = EventCfg()
+    physx: EventCfg = EventCfg()
+
+
+@configclass
 class RewardsCfg:
     """Reward terms for the MDP."""
 
@@ -314,6 +338,7 @@ class TerminationsCfg:
 class RobotEnvCfg(ManagerBasedRLEnvCfg):
     """Configuration for the locomotion velocity-tracking environment."""
 
+    sim: SimulationCfg = SimulationCfg(physics=PhysicsCfg())
     # Scene settings
     scene: RobotSceneCfg = RobotSceneCfg(num_envs=4096, env_spacing=2.5)
     # Basic settings
@@ -323,7 +348,7 @@ class RobotEnvCfg(ManagerBasedRLEnvCfg):
     # MDP settings
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
-    events: EventCfg = EventCfg()
+    events: EventCfgPreset = EventCfgPreset()
     curriculum = None
 
     def __post_init__(self):
@@ -335,7 +360,12 @@ class RobotEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 0.005
         self.sim.render_interval = self.decimation
         self.sim.physics_material = self.scene.terrain.physics_material
-        self.sim.physics = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+        self.scene.contact_forces.physx.update_period = self.sim.dt
+
+    def play_mode(self):
+        super().play_mode()
+        self.scene.num_envs = 1
+        self.episode_length_s = 1e9
 
 
 class RobotPlayEnvCfg(RobotEnvCfg):

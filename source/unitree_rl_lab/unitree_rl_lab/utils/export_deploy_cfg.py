@@ -11,14 +11,26 @@ from isaaclab.utils.string import resolve_matching_names
 
 
 def format_value(x):
-    if isinstance(x, float):
-        return float(f"{x:.3g}")
-    elif isinstance(x, list):
-        return [format_value(i) for i in x]
-    elif isinstance(x, dict):
-        return {k: format_value(v) for k, v in x.items()}
-    else:
+    """Convert a deploy configuration to plain, portable YAML values."""
+    if x is None or isinstance(x, (bool, int, str)):
         return x
+    if isinstance(x, (float, np.floating)):
+        return float(f"{float(x):.3g}")
+    if isinstance(x, np.integer):
+        return int(x)
+    if isinstance(x, slice):
+        if x == slice(None):
+            return None
+        raise ValueError(f"Only slice(None) can be exported, got {x!r}.")
+    if hasattr(x, "detach"):
+        return format_value(x.detach().cpu().tolist())
+    if hasattr(x, "tolist"):
+        return format_value(x.tolist())
+    if isinstance(x, (list, tuple)):
+        return [format_value(i) for i in x]
+    if isinstance(x, dict):
+        return {str(k): format_value(v) for k, v in x.items()}
+    raise TypeError(f"Unsupported deploy configuration value: {type(x).__name__}")
 
 
 def _write_deploy_yaml(cfg: dict, log_dir: str):
@@ -29,24 +41,104 @@ def _write_deploy_yaml(cfg: dict, log_dir: str):
         cfg = class_to_dict(cfg)
     cfg = format_value(cfg)
     with open(filename, "w") as f:
-        yaml.dump(cfg, f, default_flow_style=None, sort_keys=False)
+        yaml.safe_dump(cfg, f, default_flow_style=None, sort_keys=False)
 
 
-def _collect_common_cfg(env):
+def _joint_ids_to_list(joint_ids, num_joints: int) -> list[int]:
+    if joint_ids is None:
+        return list(range(num_joints))
+    if isinstance(joint_ids, slice):
+        return list(range(num_joints))[joint_ids]
+    if hasattr(joint_ids, "detach"):
+        joint_ids = joint_ids.detach().cpu()
+    if hasattr(joint_ids, "tolist"):
+        joint_ids = joint_ids.tolist()
+    return [int(joint_id) for joint_id in joint_ids]
+
+
+def _remap_observation_joint_ids(term_cfg: dict, obs_name: str, controlled_joint_ids, num_joints: int):
+    if obs_name not in {"joint_pos", "joint_pos_rel", "joint_vel_rel"}:
+        return
+    asset_cfg = term_cfg.get("params", {}).get("asset_cfg")
+    if asset_cfg is None:
+        return
+
+    observation_joint_ids = _joint_ids_to_list(asset_cfg.get("joint_ids"), num_joints)
+    controlled_joint_ids = _joint_ids_to_list(controlled_joint_ids, num_joints)
+    controlled_index = {joint_id: index for index, joint_id in enumerate(controlled_joint_ids)}
+    try:
+        deploy_joint_ids = [controlled_index[joint_id] for joint_id in observation_joint_ids]
+    except KeyError as error:
+        raise ValueError(
+            f"Observation '{obs_name}' uses joint id {error.args[0]} outside the deployed action joints."
+        ) from error
+
+    asset_cfg["joint_ids"] = None if deploy_joint_ids == list(range(len(controlled_joint_ids))) else deploy_joint_ids
+
+
+def _clean_observation_term_cfg(term_cfg: dict):
+    for key in [
+        "func",
+        "modifiers",
+        "noise",
+        "flatten_history_dim",
+        "delay_min_lag",
+        "delay_max_lag",
+        "delay_hold_prob",
+    ]:
+        term_cfg.pop(key, None)
+    params = term_cfg.get("params", {})
+    asset_cfg = params.get("asset_cfg")
+    if asset_cfg is not None:
+        joint_ids = asset_cfg.get("joint_ids")
+        if joint_ids is None or (isinstance(joint_ids, slice) and joint_ids == slice(None)):
+            params.pop("asset_cfg")
+        else:
+            params["asset_cfg"] = {"joint_ids": joint_ids}
+    term_cfg["params"] = {key: value for key, value in params.items() if value is not None}
+
+
+def _action_clip_to_list(action_clip, action_dim: int):
+    if action_clip is None:
+        return None
+    if hasattr(action_clip, "detach"):
+        action_clip = action_clip.detach().cpu()
+    if hasattr(action_clip, "tolist"):
+        action_clip = action_clip.tolist()
+    action_clip = list(action_clip)
+    if len(action_clip) == 2 and all(np.isscalar(value) for value in action_clip):
+        return [action_clip.copy() for _ in range(action_dim)]
+    return action_clip
+
+
+def _collect_common_cfg(env, controlled_joint_ids=None):
     asset: Articulation = env.scene["robot"]
     joint_sdk_names = env.cfg.scene.robot.joint_sdk_names
-    joint_ids_map, _ = resolve_matching_names(asset.data.joint_names, joint_sdk_names, preserve_order=True)
+    controlled_joint_ids = _joint_ids_to_list(controlled_joint_ids, asset.num_joints)
+    controlled_joint_names = [asset.data.joint_names[joint_id] for joint_id in controlled_joint_ids]
+    joint_ids_map, _ = resolve_matching_names(controlled_joint_names, joint_sdk_names, preserve_order=True)
+    all_joint_ids_map, _ = resolve_matching_names(asset.data.joint_names, joint_sdk_names, preserve_order=True)
 
     cfg = {}  # noqa: SIM904
     cfg["joint_ids_map"] = joint_ids_map
     cfg["step_dt"] = env.cfg.sim.dt * env.cfg.decimation
+    joint_stiffness = np.zeros(asset.num_joints)
+    joint_damping = np.zeros(asset.num_joints)
+    for actuator in asset.actuators.values():
+        if not all(hasattr(actuator, attr) for attr in ("joint_indices", "stiffness", "damping")):
+            raise TypeError(f"Unsupported actuator type for deployment export: {type(actuator).__name__}")
+        actuator_joint_ids = _joint_ids_to_list(actuator.joint_indices, asset.num_joints)
+        joint_stiffness[actuator_joint_ids] = actuator.stiffness[0].detach().cpu().numpy()
+        joint_damping[actuator_joint_ids] = actuator.damping[0].detach().cpu().numpy()
+
     stiffness = np.zeros(len(joint_sdk_names))
-    stiffness[joint_ids_map] = wp.to_torch(asset.data.default_joint_stiffness)[0].detach().cpu().numpy().tolist()
+    stiffness[all_joint_ids_map] = joint_stiffness
     cfg["stiffness"] = stiffness.tolist()
     damping = np.zeros(len(joint_sdk_names))
-    damping[joint_ids_map] = wp.to_torch(asset.data.default_joint_damping)[0].detach().cpu().numpy().tolist()
+    damping[all_joint_ids_map] = joint_damping
     cfg["damping"] = damping.tolist()
-    cfg["default_joint_pos"] = wp.to_torch(asset.data.default_joint_pos)[0].detach().cpu().numpy().tolist()
+    default_joint_pos = wp.to_torch(asset.data.default_joint_pos)[0].detach().cpu().numpy()
+    cfg["default_joint_pos"] = default_joint_pos[controlled_joint_ids].tolist()
     return cfg, asset
 
 
@@ -73,16 +165,21 @@ def _scale_to_list(scale, obs_dim: int):
 
 
 def _export_deploy_cfg_direct(env, log_dir):
-    cfg, _asset = _collect_common_cfg(env)
+    controlled_joint_ids = _joint_ids_to_list(env._action_joint_ids, env.scene["robot"].num_joints)
+    cfg, asset = _collect_common_cfg(env, controlled_joint_ids)
     _collect_command_cfg(env, cfg)
 
     # --- actions ---
     action_dim = int(env.cfg.action_space)
+    if isinstance(env.cfg.action_scale, dict):
+        action_scale = env._action_scale[0].detach().cpu().numpy().tolist()
+    else:
+        action_scale = [float(env.cfg.action_scale) for _ in range(action_dim)]
     cfg["actions"] = {
         "JointPositionAction": {
-            "clip": list(env.cfg.action_clip) if env.cfg.action_clip is not None else None,
-            "joint_names": [".*"],
-            "scale": [float(env.cfg.action_scale) for _ in range(action_dim)],
+            "clip": _action_clip_to_list(env.cfg.action_clip, action_dim),
+            "joint_names": list(env.cfg.action_joint_names),
+            "scale": action_scale,
             "offset": env._default_joint_pos[0].detach().cpu().numpy().tolist(),
             "joint_ids": None,
         }
@@ -100,8 +197,8 @@ def _export_deploy_cfg_direct(env, log_dir):
             term_cfg.history_length = 1
 
         term_cfg = term_cfg.to_dict()
-        for key in ["func", "modifiers", "noise", "flatten_history_dim"]:
-            del term_cfg[key]
+        _remap_observation_joint_ids(term_cfg, obs_name, controlled_joint_ids, asset.num_joints)
+        _clean_observation_term_cfg(term_cfg)
         cfg["observations"][obs_name] = term_cfg
 
     _write_deploy_yaml(cfg, log_dir)
@@ -122,14 +219,23 @@ def export_deploy_cfg(env: ManagerBasedRLEnv, log_dir):
         )
         return
 
-    cfg, asset = _collect_common_cfg(env)
+    # --- actions ---
+    action_names = env.action_manager.active_terms
+    action_terms = list(zip(action_names, env.action_manager._terms.values()))
+    controlled_action_term = None
+    if len(action_terms) == 1 and action_terms[0][0] in ["JointPositionAction", "JointVelocityAction"]:
+        controlled_action_term = action_terms[0][1]
+
+    cfg, asset = _collect_common_cfg(
+        env, controlled_action_term._joint_ids if controlled_action_term is not None else None
+    )
+    controlled_joint_ids = _joint_ids_to_list(
+        controlled_action_term._joint_ids if controlled_action_term is not None else None, asset.num_joints
+    )
 
     # --- commands ---
     _collect_command_cfg(env, cfg)
 
-    # --- actions ---
-    action_names = env.action_manager.active_terms
-    action_terms = zip(action_names, env.action_manager._terms.values())
     cfg["actions"] = {}
     for action_name, action_term in action_terms:
         term_cfg = action_term.cfg.copy()
@@ -154,10 +260,10 @@ def export_deploy_cfg(env: ManagerBasedRLEnv, log_dir):
             del term_cfg[_]
         cfg["actions"][action_name] = term_cfg
 
-        if action_term._joint_ids == slice(None):
+        if action_term is controlled_action_term or action_term._joint_ids == slice(None):
             cfg["actions"][action_name]["joint_ids"] = None
         else:
-            cfg["actions"][action_name]["joint_ids"] = action_term._joint_ids
+            cfg["actions"][action_name]["joint_ids"] = _joint_ids_to_list(action_term._joint_ids, asset.num_joints)
 
     # --- observations ---
     obs_names = env.observation_manager.active_terms["policy"]
@@ -182,8 +288,8 @@ def export_deploy_cfg(env: ManagerBasedRLEnv, log_dir):
 
         # clean cfg
         term_cfg = term_cfg.to_dict()
-        for _ in ["func", "modifiers", "noise", "flatten_history_dim"]:
-            del term_cfg[_]
+        _remap_observation_joint_ids(term_cfg, obs_name, controlled_joint_ids, asset.num_joints)
+        _clean_observation_term_cfg(term_cfg)
         cfg["observations"][obs_name] = term_cfg
 
     # --- save config file ---

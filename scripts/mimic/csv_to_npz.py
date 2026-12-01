@@ -11,7 +11,7 @@
 import argparse
 import numpy as np
 
-from isaaclab.app import AppLauncher
+from isaaclab.app import add_launcher_args, launch_simulation
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Replay motion from csv file and output to npz file.")
@@ -29,9 +29,15 @@ parser.add_argument(
 )
 parser.add_argument("--output_name", type=str, help="The name of the motion npz file.")
 parser.add_argument("--output_fps", type=int, default=50, help="The fps of the output motion.")
+parser.add_argument(
+    "--physics",
+    choices=("physx", "isaacsim_physx", "newton_mjwarp", "newton_vbd"),
+    default="physx",
+    help="Physics backend used while replaying the motion.",
+)
 
-# append AppLauncher cli args
-AppLauncher.add_app_launcher_args(parser)
+# append simulation launcher cli args
+add_launcher_args(parser)
 # parse the arguments
 args_cli = parser.parse_args()
 if not args_cli.output_name:
@@ -41,10 +47,6 @@ if not args_cli.output_name:
     )
 
 
-# launch omniverse app
-app_launcher = AppLauncher(args_cli)
-simulation_app = app_launcher.app
-
 """Rest everything follows."""
 
 import torch
@@ -52,6 +54,7 @@ import warp as wp
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
+from isaaclab.physics import PhysicsCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import configclass
@@ -250,7 +253,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene):
     # --------------------------------------------------------------------------
 
     # Simulation loop
-    while simulation_app.is_running():
+    while not file_saved:
         (
             (
                 motion_base_pos,
@@ -281,11 +284,12 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene):
         joint_vel[:, robot_joint_indexes] = motion_dof_vel
         robot.write_joint_position_to_sim_index(position=joint_pos)
         robot.write_joint_velocity_to_sim_index(velocity=joint_vel)
-        sim.render()  # We don't want physic (sim.step())
+        sim.forward()  # Update kinematics without advancing physics.
         scene.update(sim.get_physics_dt())
 
-        pos_lookat = root_pose[0, :3].cpu().numpy()
-        sim.set_camera_view(pos_lookat + np.array([2.0, 2.0, 0.5]), pos_lookat)
+        if sim.visualizers:
+            pos_lookat = root_pose[0, :3].cpu().numpy()
+            sim.set_camera_view(pos_lookat + np.array([2.0, 2.0, 0.5]), pos_lookat)
 
         if not file_saved:
             log["joint_pos"].append(wp.to_torch(robot.data.joint_pos)[0, :].cpu().numpy().copy())
@@ -314,23 +318,21 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene):
 
 def main():
     """Main function."""
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
-    sim_cfg.dt = 1.0 / args_cli.output_fps
-    sim = SimulationContext(sim_cfg)
-    # Design scene
-    scene_cfg = ReplayMotionsSceneCfg(num_envs=1, env_spacing=2.0)
-    scene = InteractiveScene(scene_cfg)
-    # Play the simulator
-    sim.reset()
-    # Now we are ready!
-    print("[INFO]: Setup complete...")
-    # Run the simulator
-    run_simulator(sim, scene)
+    with launch_simulation(PhysicsCfg(), args_cli) as physics_cfg:
+        sim_cfg = sim_utils.SimulationCfg(device=args_cli.device, physics=physics_cfg)
+        sim_cfg.dt = 1.0 / args_cli.output_fps
+        sim = SimulationContext(sim_cfg)
+        # Design scene
+        scene_cfg = ReplayMotionsSceneCfg(num_envs=1, env_spacing=2.0)
+        scene = InteractiveScene(scene_cfg)
+        # Play the simulator
+        sim.reset()
+        # Now we are ready!
+        print("[INFO]: Setup complete...")
+        # Run the simulator
+        run_simulator(sim, scene)
 
 
 if __name__ == "__main__":
     # run the main function
     main()
-    # close sim app
-    simulation_app.close()

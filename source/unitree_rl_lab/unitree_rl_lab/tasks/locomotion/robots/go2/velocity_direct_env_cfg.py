@@ -3,20 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Direct-workflow cfg for the Go2 velocity tracker.
-
-Mirrors :class:`.velocity_env_cfg.RobotFlatEnvCfg` (Go2 Manager Flat).  Two
-notable differences vs G1:
-
-* Go2's :class:`ObservationsCfg.PolicyCfg` / ``CriticCfg`` do **not** set a
-  ``history_length`` (the Manager cfg explicitly comments it out), so
-  ``observation_space`` / ``state_space`` here are the per-step dims.
-* Critic has an extra ``joint_effort`` term -> per-step dim differs by 12.
-* Go2 Manager cfg sets ``clip={".*": (-100.0, 100.0)}`` on the
-  ``JointPositionAction``.  The base Direct cfg has no clip (matches G1 / H1);
-  we override :attr:`action_clip` below so the joint position target is
-  clamped to the same range as in Manager Go2.
-"""
+"""Direct-workflow configuration matching Go2 Manager Flat."""
 
 from __future__ import annotations
 
@@ -38,12 +25,8 @@ from .velocity_env_cfg import (
 
 
 _GO2_NUM_JOINTS = 12  # 4 legs x (hip + thigh + calf)
-# Per-step obs widths (Go2 Manager cfg observation order):
-#   policy = ang_vel(3) + grav(3) + cmd(3) + jpos(N) + jvel(N) + last(N)        = 9 + 3*N
-#   critic = lin_vel(3) + ang_vel(3) + grav(3) + cmd(3)
-#          + jpos(N) + jvel(N) + effort(N) + last(N)                            = 12 + 4*N
-_POLICY_DIM_PER_STEP = 9 + 3 * _GO2_NUM_JOINTS  # 45
-_CRITIC_DIM_PER_STEP = 12 + 4 * _GO2_NUM_JOINTS  # 60
+_POLICY_DIM_PER_STEP = 11 + 3 * _GO2_NUM_JOINTS  # 47
+_CRITIC_DIM_PER_STEP = 38 + 3 * _GO2_NUM_JOINTS  # 74
 
 
 @configclass
@@ -60,7 +43,7 @@ class Go2VelocityDirectEnvCfg(UnitreeVelocityDirectEnvCfg):
     # defaults to no clip (matches G1 / H1); override here.
     action_clip: tuple[float, float] | None = (-100.0, 100.0)
 
-    sim: SimulationCfg = SimulationCfg(physics=PhysicsCfg())
+    sim: SimulationCfg = SimulationCfg(physics=PhysicsCfg(), use_newton_actuators=False)
     scene: RobotSceneCfg = RobotSceneCfg(num_envs=4096, env_spacing=2.5)
 
     rewards: RewardsCfg = RewardsCfg()
@@ -95,6 +78,12 @@ class Go2VelocityDirectEnvCfg(UnitreeVelocityDirectEnvCfg):
         self.scene.terrain.terrain_generator = None
         self.scene.height_scanner = None
         self.curriculum.terrain_levels = None
+        self.observations.critic.height_scan = None
+
+    def play_mode(self) -> None:
+        super().play_mode()
+        self.scene.num_envs = 32
+        self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
 
 
 @configclass

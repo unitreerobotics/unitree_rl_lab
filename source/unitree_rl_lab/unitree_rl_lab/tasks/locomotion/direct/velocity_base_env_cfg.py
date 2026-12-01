@@ -141,7 +141,10 @@ class UnitreeVelocityDirectEnvCfg(DirectRLEnvCfg):
     # ------------------------------------------------------------------
     # Direct-workflow specific fields
     # ------------------------------------------------------------------
-    action_scale: float = 0.25
+    action_joint_names: list[str] = [".*"]
+    """Joint-name expressions controlled by the Direct action term."""
+
+    action_scale: float | dict[str, float] = 0.25
     """Multiplier applied to the raw action before adding ``default_joint_pos``.
 
     Matches ``mdp.JointPositionActionCfg(scale=0.25, use_default_offset=True)``

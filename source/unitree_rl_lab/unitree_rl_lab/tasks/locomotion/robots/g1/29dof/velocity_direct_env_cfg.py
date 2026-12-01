@@ -24,6 +24,7 @@ from __future__ import annotations
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 
+from unitree_rl_lab.assets.robots.unitree import G1_ACTION_SCALE
 from unitree_rl_lab.tasks.locomotion.direct import (
     UnitreeVelocityDirectEnvCfg,
 )
@@ -72,6 +73,7 @@ class G1VelocityDirectEnvCfg(UnitreeVelocityDirectEnvCfg):
     action_space: int = _G1_29DOF_NUM_JOINTS
     observation_space: int = _POLICY_DIM_PER_STEP * _HISTORY_LENGTH  # 480
     state_space: int = _CRITIC_DIM_PER_STEP * _HISTORY_LENGTH  # 495
+    action_scale: dict[str, float] = G1_ACTION_SCALE
 
     # ----- Sim / scene (identical to Manager Flat cfg) -----
     sim: SimulationCfg = SimulationCfg(physics=PhysicsCfg())
@@ -112,6 +114,11 @@ class G1VelocityDirectEnvCfg(UnitreeVelocityDirectEnvCfg):
         # ``terrain_levels`` curriculum requires a terrain generator; disable
         # for the flat task (matches RobotFlatEnvCfg which sets it to None).
         self.curriculum.terrain_levels = None
+
+    def play_mode(self) -> None:
+        super().play_mode()
+        self.scene.num_envs = 32
+        self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
 
 
 @configclass
