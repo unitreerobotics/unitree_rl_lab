@@ -21,7 +21,7 @@ import warp as wp
 def pre_physics_step_kernel(
     input_actions: wp.array2d(dtype=wp.float32),
     default_joint_pos: wp.array2d(dtype=wp.float32),
-    action_scale: wp.float32,
+    action_scale: wp.array(dtype=wp.float32),
     raw_actions: wp.array2d(dtype=wp.float32),
     prev_actions: wp.array2d(dtype=wp.float32),
     joint_pos_target: wp.array2d(dtype=wp.float32),
@@ -38,7 +38,7 @@ def pre_physics_step_kernel(
     prev_actions[env_id, joint_id] = raw_actions[env_id, joint_id]
     raw = input_actions[env_id, joint_id]
     raw_actions[env_id, joint_id] = raw
-    joint_pos_target[env_id, joint_id] = default_joint_pos[env_id, joint_id] + action_scale * raw
+    joint_pos_target[env_id, joint_id] = default_joint_pos[env_id, joint_id] + action_scale[joint_id] * raw
 
 
 @wp.kernel

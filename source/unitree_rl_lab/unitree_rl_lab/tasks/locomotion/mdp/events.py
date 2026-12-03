@@ -17,21 +17,45 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import isaaclab.utils.math as math_utils
 import torch
 import warp as wp
-import isaaclab.utils.math as math_utils
 
 if TYPE_CHECKING:
+    from isaaclab.assets import Articulation
     from isaaclab.envs import ManagerBasedEnv
     from isaaclab.managers import SceneEntityCfg
 
 
+def randomize_joint_encoder_bias(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    bias_range: tuple[float, float],
+    asset_cfg: SceneEntityCfg,
+) -> None:
+    """Sample a persistent per-environment joint encoder bias."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    if not hasattr(env, "joint_encoder_bias"):
+        env.joint_encoder_bias = torch.zeros_like(asset.data.joint_pos.torch)
+
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    joint_ids = asset_cfg.joint_ids
+    if isinstance(joint_ids, slice):
+        joint_ids = torch.arange(asset.num_joints, device=env.device)
+    else:
+        joint_ids = torch.as_tensor(joint_ids, device=env.device)
+
+    samples = torch.empty((len(env_ids), len(joint_ids)), device=env.device).uniform_(*bias_range)
+    env.joint_encoder_bias[env_ids[:, None], joint_ids] = samples
+
+
 def newton_randomize_rigid_body_material(
-    env: "ManagerBasedEnv",
+    env: ManagerBasedEnv,
     env_ids: torch.Tensor | None,
     static_friction_range: tuple[float, float],
     restitution_range: tuple[float, float],
-    asset_cfg: "SceneEntityCfg",
+    asset_cfg: SceneEntityCfg,
     dynamic_friction_range: tuple[float, float] | None = None,
     num_buckets: int | None = None,
     make_consistent: bool = False,
@@ -65,8 +89,7 @@ def newton_randomize_rigid_body_material(
     """
     del dynamic_friction_range, num_buckets, make_consistent  # PhysX-only, ignored by Newton
 
-    import isaaclab_newton.physics.newton_manager as newton_manager_module
-    from newton.solvers import SolverNotifyFlags
+    from newton import ModelFlags
 
     asset = env.scene[asset_cfg.name]
     device = env.device
@@ -76,7 +99,8 @@ def newton_randomize_rigid_body_material(
     else:
         env_ids = env_ids.to(device).long()
 
-    model = newton_manager_module.NewtonManager.get_model()
+    newton_manager = env.sim.physics_manager
+    model = newton_manager.get_model()
     friction_binding = asset._root_view.get_attribute("shape_material_mu", model)[:, 0]
     restitution_binding = asset._root_view.get_attribute("shape_material_restitution", model)[:, 0]
 
@@ -101,12 +125,8 @@ def newton_randomize_rigid_body_material(
     fr_lo_scaled = fr_lo * ground_mu
     fr_hi_scaled = fr_hi * ground_mu
     re_lo, re_hi = restitution_range
-    friction_samples = math_utils.sample_uniform(
-        fr_lo_scaled, fr_hi_scaled, (len(env_ids), n_shapes), device=device
-    )
-    restitution_samples = math_utils.sample_uniform(
-        re_lo, re_hi, (len(env_ids), n_shapes), device=device
-    )
+    friction_samples = math_utils.sample_uniform(fr_lo_scaled, fr_hi_scaled, (len(env_ids), n_shapes), device=device)
+    restitution_samples = math_utils.sample_uniform(re_lo, re_hi, (len(env_ids), n_shapes), device=device)
 
     friction_view = wp.to_torch(friction_binding)
     restitution_view = wp.to_torch(restitution_binding)
@@ -123,4 +143,4 @@ def newton_randomize_rigid_body_material(
     if hasattr(model, "mujoco") and getattr(model.mujoco, "geom_solmix", None) is not None:
         wp.to_torch(model.mujoco.geom_solmix)[0] = 0.0
 
-    newton_manager_module.NewtonManager.add_model_change(SolverNotifyFlags.SHAPE_PROPERTIES)
+    newton_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)

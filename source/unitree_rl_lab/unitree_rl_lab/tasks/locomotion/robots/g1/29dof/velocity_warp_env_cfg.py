@@ -15,6 +15,8 @@ from isaaclab.utils import configclass
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.sensors import ContactSensorCfg as NewtonContactSensorCfg
 
+from unitree_rl_lab.assets.robots.unitree import G1_ACTION_SCALE
+
 from unitree_rl_lab.tasks.locomotion import mdp
 from unitree_rl_lab.tasks.locomotion.direct.velocity_warp_g1_env import (
     G1_CRITIC_FRAME_DIM,
@@ -74,7 +76,7 @@ class G1WarpEventsCfg:
 
 @configclass
 class G1VelocityWarpEnvCfg(DirectRLEnvCfg):
-    """Warp-native cfg for ``Unitree-G1-29dof-Velocity-Flat-Direct-Warp``.
+    r"""Warp-native cfg for ``Unitree-G1-29dof-Velocity-Flat-Direct-Warp``.
 
     Layout convention: flat + prefix-naming
     ----------------------------------------
@@ -185,10 +187,9 @@ class G1VelocityWarpEnvCfg(DirectRLEnvCfg):
 
     The ``"critic"`` group is emitted by
     :meth:`G1VelocityWarpEnv._get_observations` and
-    :meth:`G1VelocityWarpEnv.step`; the matching
-    :class:`BasePPORunnerAsymmetricCfg` registered as the
-    ``rsl_rl_cfg_entry_point`` for ``Unitree-G1-29dof-Velocity-Flat-Direct-Warp``
-    consumes it via :class:`RslRlPpoActorCriticAsymmetricCfg`.
+    :meth:`G1VelocityWarpEnv.step`; the ``BasePPORunnerCfg`` registered as
+    the ``rsl_rl_cfg_entry_point`` for
+    ``Unitree-G1-29dof-Velocity-Flat-Direct-Warp`` consumes it.
 
     Strict check in :meth:`G1VelocityWarpEnv.__init__`:
     ``cfg.state_space == G1_CRITIC_FRAME_DIM * cfg.policy_history_length``
@@ -202,13 +203,9 @@ class G1VelocityWarpEnvCfg(DirectRLEnvCfg):
         render_interval=4,
         physics=NewtonCfg(
             solver_cfg=MJWarpSolverCfg(
-                njmax=95,
-                nconmax=20,
                 cone="pyramidal",
                 impratio=1,
                 integrator="implicitfast",
-                ls_parallel=True,
-                ls_iterations=15,
             ),
             num_substeps=1,
             debug_mode=False,
@@ -219,7 +216,7 @@ class G1VelocityWarpEnvCfg(DirectRLEnvCfg):
     events: G1WarpEventsCfg = G1WarpEventsCfg()
     """Startup events (only ``add_base_mass`` is active; see :class:`G1WarpEventsCfg`)."""
 
-    action_scale: float = 0.25
+    action_scale: dict[str, float] = G1_ACTION_SCALE
     command_resampling_time: float = 10.0
     rel_standing_envs: float = 0.02
     lin_vel_x_range: tuple[float, float] = (-0.1, 0.1)
@@ -466,53 +463,70 @@ class G1VelocityWarpEnvCfg(DirectRLEnvCfg):
     ~1.5 rad/s noise becomes ~0.075 once scaled, same as Manager).
     """
 
-    # Termination thresholds from `TerminationsCfg`.
-    termination_base_height: float = 0.2
-    termination_bad_orientation: float = 0.8
+    termination_bad_orientation: float = 1.2217304763960306
 
-    # Reward weights and parameters from `RewardsCfg`.
-    rew_track_lin_vel_xy: float = 1.0
-    track_lin_vel_xy_std_sq: float = 0.25
-    rew_track_ang_vel_z: float = 0.5
-    track_ang_vel_z_std_sq: float = 0.25
-    rew_alive: float = 0.15
-    rew_base_linear_velocity: float = -2.0
-    rew_base_angular_velocity: float = -0.05
-    rew_joint_vel: float = -0.001
-    rew_joint_acc: float = -2.5e-7
-    rew_action_rate: float = -0.05
-    rew_dof_pos_limits: float = -5.0
-    rew_energy: float = -2.0e-5
-    rew_joint_deviation_arms: float = -0.1
-    rew_joint_deviation_waists: float = -1.0
-    rew_joint_deviation_legs: float = -1.0
-    rew_flat_orientation_l2: float = -5.0
-    rew_base_height: float = -10.0
-    base_height_target: float = 0.78
-    rew_gait: float = 0.5
-    gait_period: float = 0.8
-    gait_threshold: float = 0.55
+    rew_track_linear_velocity: float = 1.0
+    track_linear_velocity_std_sq: float = 0.25
+    rew_track_angular_velocity: float = 1.0
+    track_angular_velocity_std_sq: float = 0.5
+    rew_body_orientation_l2: float = -1.0
+    rew_pose: float = 1.0
+    pose_walking_threshold: float = 0.1
+    pose_running_threshold: float = 1.5
+    pose_std_standing: dict[str, float] = {".*": 0.05}
+    pose_std_walking: dict[str, float] = {
+        ".*hip_pitch.*": 0.5,
+        ".*hip_roll.*": 0.15,
+        ".*hip_yaw.*": 0.15,
+        ".*knee.*": 0.5,
+        ".*ankle_pitch.*": 0.15,
+        ".*ankle_roll.*": 0.1,
+        ".*waist_yaw.*": 0.15,
+        ".*waist_roll.*": 0.1,
+        ".*waist_pitch.*": 0.1,
+        ".*shoulder_pitch.*": 0.15,
+        ".*shoulder_roll.*": 0.1,
+        ".*shoulder_yaw.*": 0.1,
+        ".*elbow.*": 0.1,
+        ".*wrist.*": 0.1,
+    }
+    pose_std_running: dict[str, float] = {
+        ".*hip_pitch.*": 0.5,
+        ".*hip_roll.*": 0.25,
+        ".*hip_yaw.*": 0.25,
+        ".*knee.*": 0.5,
+        ".*ankle_pitch.*": 0.25,
+        ".*ankle_roll.*": 0.1,
+        ".*waist_yaw.*": 0.25,
+        ".*waist_roll.*": 0.1,
+        ".*waist_pitch.*": 0.1,
+        ".*shoulder_pitch.*": 0.25,
+        ".*shoulder_roll.*": 0.1,
+        ".*shoulder_yaw.*": 0.1,
+        ".*elbow.*": 0.1,
+        ".*wrist.*": 0.1,
+    }
+    rew_body_ang_vel: float = -0.05
+    rew_angular_momentum: float = -0.025
+    rew_is_terminated: float = -200.0
+    rew_joint_acc_l2: float = -2.5e-7
+    rew_joint_pos_limits: float = -10.0
+    rew_action_rate_l2: float = -0.05
+    rew_foot_gait: float = 0.5
+    gait_period: float = 0.6
+    gait_threshold: float = 0.56
     gait_command_threshold: float = 0.1
     feet_gait_offsets: tuple[float, ...] = (0.0, 0.5)
-    """Per-foot phase offsets for ``feet_gait``.
-
-    Length must equal ``num_feet`` (2 for G1 biped trot).  Mirrors
-    Manager :class:`RewardsCfg.gait` ``params['offset']``.  Exposed as a cfg
-    so reward kernels stop hardcoding ``foot_idx == 1``.
-    """
-    rew_feet_slide: float = -0.2
-    feet_slide_force_threshold: float = 1.0
-    """Contact-force threshold for ``feet_slide`` history-max test [N].
-
-    Manager :func:`mdp.feet_slide` hardcodes ``> 1.0``; mirrors that here so
-    cfg overrides also work for parity sweeps.
-    """
-    rew_feet_clearance: float = 1.0
-    feet_clearance_std: float = 0.05
-    feet_clearance_tanh_mult: float = 2.0
+    rew_foot_clearance: float = -1.0
     feet_clearance_target_height: float = 0.1
-    rew_undesired_contacts: float = -1.0
-    undesired_contacts_threshold: float = 1.0
+    rew_foot_slip: float = -0.25
+    rew_soft_landing: float = -1e-3
+    rew_stand_still: float = -1.0
+    command_threshold: float = 0.1
+    foot_site_offsets: tuple[tuple[float, float, float], ...] = (
+        (0.04, 0.0, -0.035),
+        (0.04, 0.0, -0.035),
+    )
 
     def __post_init__(self) -> None:
         self.decimation = 4
@@ -525,6 +539,13 @@ class G1VelocityWarpEnvCfg(DirectRLEnvCfg):
         self.scene.terrain.terrain_generator = None
         self.scene.height_scanner = None
 
+    def play_mode(self) -> None:
+        super().play_mode()
+        self.scene.num_envs = 32
+        self.lin_vel_x_range = self.lin_vel_x_limit_range
+        self.lin_vel_y_range = self.lin_vel_y_limit_range
+        self.ang_vel_z_range = self.ang_vel_z_limit_range
+        self.enable_command_curriculum = False
 
 @configclass
 class G1VelocityWarpPlayEnvCfg(G1VelocityWarpEnvCfg):

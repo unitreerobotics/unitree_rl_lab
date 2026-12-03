@@ -1,0 +1,30 @@
+FSM:
+  _: # enabled fsms
+    Passive:
+      id: 1
+    FixStand:
+      id: 2
+    Velocity:
+      id: 3
+      type: RLBase
+  Passive:
+    transitions:
+      FixStand: LT + A.on_pressed
+    mode: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    kd: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+  FixStand:
+    transitions:
+      Passive: LT + B.on_pressed
+      Velocity: start.on_pressed
+    kp: [40, 40, 60, 40, 40, 60, 40, 40, 60, 40, 40, 60]
+    kd: [2, 2, 3, 2, 2, 3, 2, 2, 3, 2, 2, 3]
+    ts: [0, 1, 2]
+    qs: [
+      [],
+      [0.1,1.36,-2.65,-0.1,1.36,-2.65,0.1,1.36,-2.65,-0.1,1.36,-2.65],
+      [0.1,0.9,-1.8,-0.1,0.9,-1.8,0.1,0.9,-1.8,-0.1,0.9,-1.8],
+    ]
+  Velocity:
+    transitions:
+      Passive: LT + B.on_pressed
+    policy_dir: config/policy/velocity

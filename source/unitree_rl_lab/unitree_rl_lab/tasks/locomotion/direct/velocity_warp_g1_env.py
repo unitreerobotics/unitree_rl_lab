@@ -55,8 +55,19 @@ from typing import Any
 
 import torch
 import warp as wp
+from isaaclab.envs.utils.video_recorder import VideoRecorder
+from isaaclab.utils.string import resolve_matching_names_values
 from isaaclab_experimental.envs import DirectRLEnvWarp
 from isaaclab_experimental.envs.direct_rl_env_warp import zero_mask_int32
+from isaaclab_newton.assets.kernels import (
+    get_com_pose_from_link_pose_func,
+    get_link_vel_from_root_com_vel_func,
+)
+from isaaclab_newton.kernels.state_kernels import (
+    body_ang_vel_from_root,
+    body_lin_vel_from_root,
+    rotate_vec_to_body_frame,
+)
 
 from .velocity_warp_env_g1_kernels import (
     add_contact_rewards_kernel,
@@ -139,25 +150,21 @@ robot has more than 32 joints."""
 # this order; floating-point addition is non-commutative so reordering would
 # introduce ~1e-6 differences and make parity scripts noisy.
 REWARD_TERM_NAMES = (
-    "track_lin_vel_xy",
-    "track_ang_vel_z",
-    "alive",
-    "base_linear_velocity",
-    "base_angular_velocity",
-    "joint_vel",
-    "joint_acc",
-    "action_rate",
-    "dof_pos_limits",
-    "energy",
-    "joint_deviation_arms",
-    "joint_deviation_waists",
-    "joint_deviation_legs",
-    "flat_orientation_l2",
-    "base_height",
-    "gait",
-    "feet_slide",
-    "feet_clearance",
-    "undesired_contacts",
+    "track_linear_velocity",
+    "track_angular_velocity",
+    "body_orientation_l2",
+    "pose",
+    "body_ang_vel",
+    "angular_momentum",
+    "is_terminated",
+    "joint_acc_l2",
+    "joint_pos_limits",
+    "action_rate_l2",
+    "foot_gait",
+    "foot_clearance",
+    "foot_slip",
+    "soft_landing",
+    "stand_still",
 )
 NUM_REWARD_TERMS = len(REWARD_TERM_NAMES)
 """Reward term naming for fusion kernels. These indices index
@@ -166,6 +173,51 @@ per-term buffer) and the host-side per-episode ``_reward_terms_sum``
 accumulator emitted to ``Episode_Reward/<name>`` on reset. The order MUST
 match :class:`RewardsCfg` declaration order so the fused FP ``+=``
 accumulation is bit-stable across runs."""
+
+
+@wp.kernel
+def _compute_root_state_kernel(
+    root_pose_w: wp.array(dtype=wp.transformf),
+    root_vel_w: wp.array(dtype=wp.spatial_vectorf),
+    gravity_w: wp.array(dtype=wp.vec3f),
+    root_quat_w: wp.array(dtype=wp.quatf),
+    root_lin_vel_w: wp.array(dtype=wp.vec3f),
+    root_lin_vel_b: wp.array(dtype=wp.vec3f),
+    root_ang_vel_b: wp.array(dtype=wp.vec3f),
+    projected_gravity_b: wp.array(dtype=wp.vec3f),
+):
+    """Derive graph-safe root state from Isaac Lab 3.0 Tier-1 buffers."""
+    env_id = wp.tid()
+    pose = root_pose_w[env_id]
+    vel = root_vel_w[env_id]
+    root_quat_w[env_id] = wp.transform_get_rotation(pose)
+    root_lin_vel_w[env_id] = wp.spatial_top(vel)
+    root_lin_vel_b[env_id] = body_lin_vel_from_root(pose, vel)
+    root_ang_vel_b[env_id] = body_ang_vel_from_root(pose, vel)
+    projected_gravity_b[env_id] = rotate_vec_to_body_frame(wp.normalize(gravity_w[env_id]), pose)
+
+
+@wp.kernel
+def _compute_body_link_state_kernel(
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+    body_com_vel_w: wp.array2d(dtype=wp.spatial_vectorf),
+    body_com_pos_b: wp.array2d(dtype=wp.vec3f),
+    body_pos_w: wp.array2d(dtype=wp.vec3f),
+    body_quat_w: wp.array2d(dtype=wp.quatf),
+    body_lin_vel_w: wp.array2d(dtype=wp.vec3f),
+    body_ang_vel_w: wp.array2d(dtype=wp.vec3f),
+    body_com_pos_w: wp.array2d(dtype=wp.vec3f),
+):
+    env_id, body_id = wp.tid()
+    pose = body_link_pose_w[env_id, body_id]
+    com_pos_b = body_com_pos_b[env_id, body_id]
+    link_vel = get_link_vel_from_root_com_vel_func(body_com_vel_w[env_id, body_id], pose, com_pos_b)
+    com_pose = get_com_pose_from_link_pose_func(pose, com_pos_b)
+    body_pos_w[env_id, body_id] = wp.transform_get_translation(pose)
+    body_quat_w[env_id, body_id] = wp.transform_get_rotation(pose)
+    body_lin_vel_w[env_id, body_id] = wp.spatial_top(link_vel)
+    body_ang_vel_w[env_id, body_id] = wp.spatial_bottom(link_vel)
+    body_com_pos_w[env_id, body_id] = wp.transform_get_translation(com_pose)
 
 
 class G1VelocityWarpEnv(DirectRLEnvWarp):
@@ -198,23 +250,24 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
 
     def __init__(self, cfg, render_mode: str | None = None, **kwargs):
         super().__init__(cfg, render_mode=render_mode, **kwargs)
+        self.video_recorders = [VideoRecorder(recorder_cfg, self) for recorder_cfg in self.cfg.video_recorders]
         # Task-graph capture always on (parent class). No cfg toggle — see
         # file-level docstring for the host-vs-graph rules that prevent 906.
 
         self.robot = self.scene["robot"]
         self.contact_sensor = self.scene.sensors.get("contact_forces", None)
 
-        # Newton simulation data views (zero-copy wp.array, kernels read these).
-        # root_pose_w / root_quat_w / root_lin_vel_w are non-TimestampedBuffer
-        # — re-fetched in _step_warp_end_pre on every step. Others are
-        # TimestampedBuffer-backed (refresh on property access).
-        self.root_pose_w = self.robot.data.root_pose_w           # wp.transformf (translation+quat)
-        self.root_quat_w = self.robot.data.root_quat_w           # wp.quatf (qx,qy,qz,qw) for yaw-frame projection
-        self.root_lin_vel_w = self.robot.data.root_lin_vel_w     # wp.vec3f, world-frame for track_lin_vel_xy_yaw_frame
-        self.root_vel_w = self.robot.data.root_vel_w             # wp.spatial_vectorf (ang xyz, lin xyz)
-        self.root_lin_vel_b = self.robot.data.root_lin_vel_b     # wp.vec3f, base frame
-        self.root_ang_vel_b = self.robot.data.root_ang_vel_b     # wp.vec3f, base frame
-        self.projected_gravity_b = self.robot.data.projected_gravity_b  # wp.vec3f
+        # Isaac Lab 3.0 permits only Tier-1 state reads inside CUDA graph
+        # capture. Derived root/body quantities are computed into task-owned
+        # buffers by :meth:`_refresh_graph_state`.
+        self.root_pose_w = self.robot.data.root_link_pose_w
+        self.root_vel_w = self.robot.data.root_com_vel_w
+        self.gravity_w = self.robot.data.GRAVITY_VEC_W
+        self.root_quat_w = wp.zeros(self.num_envs, dtype=wp.quatf, device=self.device)
+        self.root_lin_vel_w = wp.zeros(self.num_envs, dtype=wp.vec3f, device=self.device)
+        self.root_lin_vel_b = wp.zeros(self.num_envs, dtype=wp.vec3f, device=self.device)
+        self.root_ang_vel_b = wp.zeros(self.num_envs, dtype=wp.vec3f, device=self.device)
+        self.projected_gravity_b = wp.zeros(self.num_envs, dtype=wp.vec3f, device=self.device)
         self.joint_pos = self.robot.data.joint_pos               # (num_envs, 29) wp.float32
         self.joint_vel = self.robot.data.joint_vel
         self.joint_acc = self.robot.data.joint_acc
@@ -224,9 +277,34 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         # reset_joint_velocity_range is effectively no-op (matches Manager).
         self.default_joint_vel = self.robot.data.default_joint_vel
         self.soft_joint_pos_limits = self.robot.data.soft_joint_pos_limits  # wp.vec2f [lower, upper]
-        self.body_pos_w = self.robot.data.body_pos_w             # (num_envs, num_bodies) wp.vec3f
-        self.body_lin_vel_w = self.robot.data.body_lin_vel_w
+        self.body_link_pose_w = self.robot.data.body_link_pose_w
+        self.body_com_vel_w = self.robot.data.body_com_vel_w
+        self.body_com_pos_b = self.robot.data.body_com_pos_b
+        self.body_mass = self.robot.data.body_mass
+        self.body_inertia = self.robot.data.body_inertia
+        self.body_pos_w = wp.zeros(
+            (self.num_envs, self.robot.num_bodies), dtype=wp.vec3f, device=self.device
+        )
+        self.body_quat_w = wp.zeros(
+            (self.num_envs, self.robot.num_bodies), dtype=wp.quatf, device=self.device
+        )
+        self.body_lin_vel_w = wp.zeros_like(self.body_pos_w)
+        self.body_ang_vel_w = wp.zeros_like(self.body_pos_w)
+        self.body_com_pos_w = wp.zeros_like(self.body_pos_w)
         self.env_origins = wp.from_torch(self.scene.env_origins, dtype=wp.vec3f)
+
+        _, _, action_scale = resolve_matching_names_values(self.cfg.action_scale, self.robot.joint_names)
+        self.action_scale = wp.array(action_scale, dtype=wp.float32, device=self.device)
+        _, _, std_standing = resolve_matching_names_values(self.cfg.pose_std_standing, self.robot.joint_names)
+        _, _, std_walking = resolve_matching_names_values(self.cfg.pose_std_walking, self.robot.joint_names)
+        _, _, std_running = resolve_matching_names_values(self.cfg.pose_std_running, self.robot.joint_names)
+        self.pose_std_standing = wp.array(std_standing, dtype=wp.float32, device=self.device)
+        self.pose_std_walking = wp.array(std_walking, dtype=wp.float32, device=self.device)
+        self.pose_std_running = wp.array(std_running, dtype=wp.float32, device=self.device)
+        torso_ids, _ = self.robot.find_bodies("torso_link")
+        if len(torso_ids) != 1:
+            raise ValueError(f"Expected one torso_link, found {len(torso_ids)}")
+        self.torso_body_id = int(torso_ids[0])
 
         # Action buffers
         self.raw_actions = wp.zeros((self.num_envs, G1_NUM_JOINTS), dtype=wp.float32, device=self.device)
@@ -350,30 +428,10 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
             device=self.device,
         )
 
-        # Resolve joint groups on host once, push to device int arrays.
-        arm_joint_ids = self.robot.find_joints([".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_.*"])[0]
-        waist_joint_ids = self.robot.find_joints(["waist.*"])[0]
-        leg_joint_ids = self.robot.find_joints([".*_hip_roll_joint", ".*_hip_yaw_joint"])[0]
-        self.num_arm_joints = len(arm_joint_ids)
-        self.num_waist_joints = len(waist_joint_ids)
-        self.num_leg_joints = len(leg_joint_ids)
-        self.arm_joint_ids = self._make_int_array(arm_joint_ids)
-        self.waist_joint_ids = self._make_int_array(waist_joint_ids)
-        self.leg_joint_ids = self._make_int_array(leg_joint_ids)
-
-        # Contact body groups: feet (ankle_roll) for gait/slide/clearance,
-        # undesired (everything except ankle*) for undesired_contacts. Manager
-        # regex "(?!.*ankle.*).*" excludes BOTH ankle_pitch and ankle_roll —
-        # using only ankle_roll here would bias undesired_contacts.
-        foot_ids, _ = self.robot.find_bodies(".*ankle_roll.*")
-        ankle_ids, _ = self.robot.find_bodies(".*ankle.*")
-        ankle_id_set = set(int(i) for i in ankle_ids)
-        all_body_ids, _ = self.robot.find_bodies(".*")
-        undesired_ids = [int(i) for i in all_body_ids if int(i) not in ankle_id_set]
+        # Foot bodies used by gait, clearance, slip, and landing rewards.
+        foot_ids, _ = self.robot.find_bodies(".*_ankle_roll_link")
         self.num_feet = len(foot_ids)
-        self.num_undesired_bodies = len(undesired_ids)
         self.foot_body_ids = self._make_int_array(foot_ids)
-        self.undesired_body_ids = self._make_int_array(undesired_ids)
 
         # Push event: per-env interval mode only (see update_push_kernel docstring).
         # is_global_time mode is not implemented (would need host-side timer check
@@ -421,6 +479,16 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
             )
         self.foot_phase_offsets = wp.array(
             [float(o) for o in self.cfg.feet_gait_offsets], dtype=wp.float32, device=self.device
+        )
+        if len(self.cfg.foot_site_offsets) != self.num_feet:
+            raise ValueError(
+                f"cfg.foot_site_offsets has length {len(self.cfg.foot_site_offsets)} "
+                f"but num_feet={self.num_feet}."
+            )
+        self.foot_site_offsets = wp.array(
+            [wp.vec3f(*offset) for offset in self.cfg.foot_site_offsets],
+            dtype=wp.vec3f,
+            device=self.device,
         )
 
         # Cache contact sensor history length (kernel uses it as runtime int).
@@ -532,11 +600,13 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         if hasattr(self.sim, "has_rtx_sensors") and self.sim.has_rtx_sensors() and self.cfg.rerender_on_reset:
             self.sim.render()
 
+        self._refresh_graph_state()
         self._compute_observations(update_history=True)
-        return {
+        self.obs_buf = {
             "policy": self.torch_obs_buf.clone(),
             "critic": self.torch_critic_obs_buf.clone(),
-        }, self.extras
+        }
+        return self.obs_buf, self.extras
 
     def step(self, action: torch.Tensor):
         """Run one env step. Returns obs dict with both ``policy`` and ``critic`` keys.
@@ -547,6 +617,8 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         captured graph (see file-level docstring "host vs graph" rule).
         """
         obs, rewards, terminated, time_outs, extras = super().step(action)
+        for recorder in self.video_recorders:
+            recorder.step()
         obs["critic"] = self.torch_critic_obs_buf.clone()
         # Fresh dict every step so RSL-RL's 24-step ep_extras gets distinct
         # references (alias would collapse iter-end TB mean to last step).
@@ -555,6 +627,11 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         self._emit_termination_log(extras)
         self._emit_per_term_reward_log(extras)
         return obs, rewards, terminated, time_outs, extras
+
+    def close(self) -> None:
+        for recorder in self.video_recorders:
+            recorder.close()
+        super().close()
 
     def _emit_per_term_reward_log(self, extras: dict) -> None:
         """Emit ``Episode_Reward/<term>`` to extras["log"] on reset steps.
@@ -580,7 +657,7 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         self._reward_terms_sum[reset_buf] = 0.0
 
     def _emit_termination_log(self, extras: dict) -> None:
-        """Emit ``Episode_Termination/{bad_orientation,time_out}`` ratios to log on reset steps.
+        """Emit ``Episode_Termination/{fell_over,time_out}`` ratios to log on reset steps.
 
         Host-side. Returns early on non-reset steps (mirrors Manager
         TerminationManager.compute which only logs on reset).
@@ -603,7 +680,7 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         # combines them into ``reset_terminated``; per-term split would
         # require splitting the kernel — not worth the graph-capture
         # overhead for a diagnostic metric).
-        log_dict["Episode_Termination/bad_orientation"] = orientation_ratio
+        log_dict["Episode_Termination/fell_over"] = orientation_ratio
         log_dict["Episode_Termination/time_out"] = timeout_ratio
 
     def _curriculum_step(self) -> None:
@@ -665,13 +742,13 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         # lin_vel curriculum (extends both lin_vel_x and lin_vel_y; mirrors
         # ``mdp.lin_vel_cmd_levels:24-35`` which extends both axes when the
         # x-tracking reward triggers).
-        threshold_lin = self.cfg.rew_track_lin_vel_xy * self.cfg.curriculum_track_lin_vel_xy_threshold_factor
+        threshold_lin = self.cfg.rew_track_linear_velocity * self.cfg.curriculum_track_lin_vel_xy_threshold_factor
         if avg_lin > threshold_lin:
             self._extend_range_t_(self._lin_vel_x_range_t, delta, self.cfg.lin_vel_x_limit_range)
             self._extend_range_t_(self._lin_vel_y_range_t, delta, self.cfg.lin_vel_y_limit_range)
 
         # ang_vel curriculum (mirror ``mdp.ang_vel_cmd_levels:53-59``).
-        threshold_ang = self.cfg.rew_track_ang_vel_z * self.cfg.curriculum_track_ang_vel_z_threshold_factor
+        threshold_ang = self.cfg.rew_track_angular_velocity * self.cfg.curriculum_track_ang_vel_z_threshold_factor
         if avg_ang > threshold_ang:
             self._extend_range_t_(self._ang_vel_z_range_t, delta, self.cfg.ang_vel_z_limit_range)
 
@@ -723,7 +800,7 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
             inputs=[
                 actions,
                 self.default_joint_pos,
-                self.cfg.action_scale,
+                self.action_scale,
                 self.raw_actions,
                 self.prev_actions,
                 self.joint_pos_target,
@@ -735,12 +812,6 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         self.robot.set_joint_position_target_mask(target=self.joint_pos_target)
 
     def _compute_observations(self, update_history: bool) -> None:
-        # Trigger lazy-property refresh (TimestampedBuffer) before kernel launch.
-        # Cached __init__ aliases would otherwise feed init-time data forever.
-        _ = self.robot.data.root_lin_vel_b
-        _ = self.robot.data.root_ang_vel_b
-        _ = self.robot.data.projected_gravity_b
-
         # Policy frame: noisy variant single-thread per env (RNG race), non-noisy
         # multi-lane parallel.
         if self.cfg.enable_observation_noise:
@@ -897,67 +968,47 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
         )
 
     def _get_rewards(self) -> None:
-        # Trigger lazy-property refresh (TimestampedBuffer) before reward kernel.
-        # __init__-cached aliases would feed init-time zeros otherwise — silently
-        # zeroes base_linear_velocity / flat_orientation_l2 etc.
-        _ = self.robot.data.root_lin_vel_b
-        _ = self.robot.data.root_ang_vel_b
-        _ = self.robot.data.projected_gravity_b
-        _ = self.robot.data.body_pos_w
-        _ = self.robot.data.body_lin_vel_w
-        # joint_acc: scene.update(dt) refreshes it implicitly today, but force
-        # explicit access — undocumented dependency, easy to break on reorder.
-        _ = self.robot.data.joint_acc
-
-        # root_pose_w / root_quat_w / root_lin_vel_w (non-TimestampedBuffer)
-        # are re-fetched at top of _step_warp_end_pre, before this method runs.
-
         wp.launch(
             compute_rewards_kernel,
             dim=self.num_envs,
             inputs=[
-                self.root_pose_w,
-                self.root_quat_w,
-                self.root_lin_vel_w,
                 self.root_lin_vel_b,
                 self.root_ang_vel_b,
-                self.projected_gravity_b,
+                self.body_quat_w,
+                self.body_ang_vel_w,
+                self.body_mass,
+                self.body_inertia,
+                self.body_com_pos_w,
+                self.body_com_vel_w,
                 self.joint_pos,
-                self.joint_vel,
                 self.joint_acc,
-                self.applied_torque,
                 self.default_joint_pos,
                 self.soft_joint_pos_limits,
                 self.raw_actions,
                 self.prev_actions,
                 self.commands,
                 self.reset_terminated,
+                self.pose_std_standing,
+                self.pose_std_walking,
+                self.pose_std_running,
+                self.torso_body_id,
+                self.robot.num_bodies,
                 G1_NUM_JOINTS,
-                self.arm_joint_ids,
-                self.num_arm_joints,
-                self.waist_joint_ids,
-                self.num_waist_joints,
-                self.leg_joint_ids,
-                self.num_leg_joints,
                 self.step_dt,
-                self.cfg.rew_track_lin_vel_xy,
-                self.cfg.track_lin_vel_xy_std_sq,
-                self.cfg.rew_track_ang_vel_z,
-                self.cfg.track_ang_vel_z_std_sq,
-                self.cfg.rew_alive,
-                self.cfg.rew_base_linear_velocity,
-                self.cfg.rew_base_angular_velocity,
-                self.cfg.rew_flat_orientation_l2,
-                self.cfg.rew_base_height,
-                self.cfg.base_height_target,
-                self.cfg.rew_joint_vel,
-                self.cfg.rew_joint_acc,
-                self.cfg.rew_action_rate,
-                self.cfg.rew_dof_pos_limits,
-                self.cfg.rew_energy,
-                self.cfg.rew_joint_deviation_arms,
-                self.cfg.rew_joint_deviation_waists,
-                self.cfg.rew_joint_deviation_legs,
+                self.cfg.rew_track_linear_velocity,
+                self.cfg.track_linear_velocity_std_sq,
+                self.cfg.rew_track_angular_velocity,
+                self.cfg.track_angular_velocity_std_sq,
+                self.cfg.rew_body_orientation_l2,
+                self.cfg.rew_pose,
+                self.cfg.pose_walking_threshold,
+                self.cfg.pose_running_threshold,
+                self.cfg.rew_body_ang_vel,
+                self.cfg.rew_angular_momentum,
+                self.cfg.rew_is_terminated,
+                self.cfg.rew_joint_acc_l2,
+                self.cfg.rew_joint_pos_limits,
+                self.cfg.rew_action_rate_l2,
                 self.rewards,
                 self._track_lin_vel_xy_step,
                 self._track_ang_vel_z_step,
@@ -972,66 +1023,81 @@ class G1VelocityWarpEnv(DirectRLEnvWarp):
                 inputs=[
                     self._episode_length_buf_wp,
                     self.commands,
-                    self.contact_sensor.data.net_forces_w_history,
                     self.contact_sensor.data.current_contact_time,
+                    self.contact_sensor.data.net_forces_w,
                     self.body_pos_w,
+                    self.body_quat_w,
                     self.body_lin_vel_w,
+                    self.body_ang_vel_w,
+                    self.env_origins,
+                    self.joint_pos,
+                    self.default_joint_pos,
                     self.foot_body_ids,
-                    self.num_feet,
                     self.foot_phase_offsets,
-                    self.undesired_body_ids,
-                    self.num_undesired_bodies,
-                    self.contact_history_length,
+                    self.foot_site_offsets,
+                    self.num_feet,
+                    G1_NUM_JOINTS,
                     self.step_dt,
                     self.cfg.gait_period,
                     self.cfg.gait_threshold,
                     self.cfg.gait_command_threshold,
-                    self.cfg.feet_slide_force_threshold,
-                    self.cfg.rew_gait,
-                    self.cfg.rew_feet_slide,
-                    self.cfg.rew_feet_clearance,
+                    self.cfg.command_threshold,
                     self.cfg.feet_clearance_target_height,
-                    self.cfg.feet_clearance_std,
-                    self.cfg.feet_clearance_tanh_mult,
-                    self.cfg.undesired_contacts_threshold,
-                    self.cfg.rew_undesired_contacts,
+                    self.cfg.rew_foot_gait,
+                    self.cfg.rew_foot_clearance,
+                    self.cfg.rew_foot_slip,
+                    self.cfg.rew_soft_landing,
+                    self.cfg.rew_stand_still,
                     self.rewards,
                     self._reward_terms_step,
                 ],
                 device=self.device,
             )
 
+    def _refresh_graph_state(self) -> None:
+        wp.launch(
+            _compute_root_state_kernel,
+            dim=self.num_envs,
+            inputs=[
+                self.root_pose_w,
+                self.root_vel_w,
+                self.gravity_w,
+                self.root_quat_w,
+                self.root_lin_vel_w,
+                self.root_lin_vel_b,
+                self.root_ang_vel_b,
+                self.projected_gravity_b,
+            ],
+            device=self.device,
+        )
+        wp.launch(
+            _compute_body_link_state_kernel,
+            dim=(self.num_envs, self.robot.num_bodies),
+            inputs=[
+                self.body_link_pose_w,
+                self.body_com_vel_w,
+                self.body_com_pos_b,
+                self.body_pos_w,
+                self.body_quat_w,
+                self.body_lin_vel_w,
+                self.body_ang_vel_w,
+                self.body_com_pos_w,
+            ],
+            device=self.device,
+        )
+
     def _step_warp_end_pre(self) -> None:
-        """Re-fetch 3 derived lazy properties before parent's end_pre graph runs.
-
-        ``root_pose_w`` / ``root_quat_w`` / ``root_lin_vel_w`` are NOT
-        TimestampedBuffer-backed — each access returns a FRESH wp.array (new
-        pointer). __init__-cached aliases would forever point to init-time
-        zeros, silently zeroing reward/dones/reset's view of root state.
-
-        Python attr assignment runs at first capture only; subsequent kernels
-        bake the new pointer, and Newton's in-place buffer update keeps it valid.
-        """
-        self.root_pose_w = self.robot.data.root_pose_w
-        self.root_quat_w = self.robot.data.root_quat_w
-        self.root_lin_vel_w = self.robot.data.root_lin_vel_w
+        self._refresh_graph_state()
         super()._step_warp_end_pre()
 
     def _get_dones(self) -> None:
-        # Trigger lazy-property refresh (TimestampedBuffer); without this
-        # the cached alias lags 1 sim step behind, letting near-fall
-        # orientations slip past dones check.
-        _ = self.robot.data.projected_gravity_b
-
         wp.launch(
             get_dones_kernel,
             dim=self.num_envs,
             inputs=[
                 self._episode_length_buf_wp,
-                self.root_pose_w,
                 self.projected_gravity_b,
                 self.max_episode_length,
-                self.cfg.termination_base_height,
                 self.cfg.termination_bad_orientation,
                 self.reset_terminated,
                 self.reset_time_outs,
