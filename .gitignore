@@ -73,3 +73,13 @@ datasets
 
 # Mimic
 *.npz
+
+# Local / Private / Unused Assets
+bg.png
+*.local.png
+index_old.html
+deploy/robots/go2/main_og.cpp
+web_portal_sim.sh
+go2_mjcf/
+mujoco/
+

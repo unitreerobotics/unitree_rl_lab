@@ -15,10 +15,14 @@ from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import configclass
 
+import os
+from pathlib import Path
+
 from unitree_rl_lab.assets.robots import unitree_actuators
 
-UNITREE_MODEL_DIR = "/home/sallu/unitree_rl_lab/unitree_model/"  # Replace with the actual path to your unitree_model directory
-UNITREE_ROS_DIR = "/opt/ros/humble/setup.bash"  # Replace with the actual path to your unitree_ros package
+_REPO_ROOT = Path(__file__).resolve().parents[5]
+UNITREE_MODEL_DIR = os.environ.get("UNITREE_MODEL_DIR", str(_REPO_ROOT / "unitree_model") + "/")
+UNITREE_ROS_DIR = os.environ.get("UNITREE_ROS_DIR", str(_REPO_ROOT / "unitree_ros"))
 
 
 @configclass

@@ -3,8 +3,9 @@ set -euo pipefail
 
 # Starts both halves of the Go2 control panel together:
 #   1. websocketd, exposing go2_ctrl as a websocket on port 8888
-#   2. a plain HTTP server for index.html (+ tb.png) on port 8000
+#   2. a plain HTTP server for index.html on port 8889
 #
+# Usage: ./web_portal.sh [network_interface]   (default: eth0)
 # Ctrl+C stops both.
 #
 # IMPORTANT (same caveat as before): websocketd forks a *new* go2_ctrl
@@ -15,7 +16,7 @@ set -euo pipefail
 # reach as your real emergency stop.
 
 BIN="./deploy/robots/go2/build/go2_ctrl"
-NETWORK_IFACE="eth0"   # match what you'd normally pass as --network
+NETWORK_IFACE="${1:-eth0}"   # pass your robot network interface, e.g. ./web_portal.sh eth0
 WS_PORT=8888
 UI_PORT=8889
 UI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # folder this script lives in; adjust if index.html is elsewhere

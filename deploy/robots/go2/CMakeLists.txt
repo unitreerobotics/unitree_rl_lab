@@ -27,3 +27,4 @@ add_library(${PROJECT_NAME}_lib ${ADD_SRC_LIST})
 link_libraries(${PROJECT_NAME}_lib)
 
 add_executable(go2_ctrl main.cpp)
+add_executable(go2_ctrl_new main_new.cpp)

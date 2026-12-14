@@ -1,178 +1,129 @@
-# Unitree RL Lab
+# Unitree RL Lab — Go2 RL & Web 3D Digital Twin
 
-[![IsaacSim](https://img.shields.io/badge/IsaacSim-5.1.0-silver.svg)](https://docs.omniverse.nvidia.com/isaacsim/latest/overview.html)
-[![Isaac Lab](https://img.shields.io/badge/IsaacLab-2.3.0-silver)](https://isaac-sim.github.io/IsaacLab)
-[![License](https://img.shields.io/badge/license-Apache2.0-yellow.svg)](https://opensource.org/license/apache-2-0)
-[![Discord](https://img.shields.io/badge/-Discord-5865F2?style=flat&logo=Discord&logoColor=white)](https://discord.gg/ZwcVwxv5rq)
+[![IsaacSim](https://img.shields.io/badge/IsaacSim-5.1.0-blue.svg)](https://docs.omniverse.nvidia.com/isaacsim/latest/overview.html)
+[![Isaac Lab](https://img.shields.io/badge/IsaacLab-2.3.0-blue.svg)](https://isaac-sim.github.io/IsaacLab)
+[![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg)](LICENCE)
 
+Reinforcement learning training, MuJoCo Sim2Sim verification, and Sim2Real deployment for Unitree robots (**Go2**, **H1**, **G1-29dof**), extended with a **browser-based Go2 Web Control Portal** and live **Three.js 3D Digital Twin** (`index.html`).
 
-## Overview
+---
 
-This project provides a set of reinforcement learning environments for Unitree robots, built on top of [IsaacLab](https://github.com/isaac-sim/IsaacLab).
+## Features
 
-Currently supports Unitree **Go2**, **H1** and **G1-29dof** robots.
+- **Isaac Lab RL Training & Export:** Train velocity/locomotion policies with RSL-RL PPO and export TorchScript / ONNX checkpoints.
+- **C++ Deployment Controller (`deploy/robots/go2`):**
+  - `go2_ctrl` (`main.cpp`) — WebSocket + FSM controller with real-time 3D Digital Twin telemetry (for **MuJoCo Sim2Sim**).
+  - `go2_ctrl_new` (`main_new.cpp`) — Adds automatic `MotionSwitcherClient` release/restore for **physical Unitree Go2** hardware.
+  - Includes safe crouch/stand FSM states (`State_Crouch.h`, `State_FixStand.h`, `State_RLBase.h`).
+- **Browser Web Portal & 3D Digital Twin (`index.html`):** Connect/disconnect, start/stop RL walking policy, E-stop, live activity logs, English/Japanese UI toggle, and live Three.js URDF visualization (`go2_description/`).
 
-<div align="center">
+---
 
-| <div align="center"> Isaac Lab </div> | <div align="center">  Mujoco </div> |  <div align="center"> Physical </div> |
-|--- | --- | --- |
-| [<img src="https://oss-global-cdn.unitree.com/static/d879adac250648c587d3681e90658b49_480x397.gif" width="240px">](g1_sim.gif) | [<img src="https://oss-global-cdn.unitree.com/static/3c88e045ab124c3ab9c761a99cb5e71f_480x397.gif" width="240px">](g1_mujoco.gif) | [<img src="https://oss-global-cdn.unitree.com/static/6c17c6cf52ec4e26bbfab1fbf591adb2_480x270.gif" width="240px">](g1_real.gif) |
+## 1. Training Setup (Isaac Lab)
 
-</div>
+### Prerequisites
+- [Isaac Lab](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html) installed in a conda environment (e.g. `env_isaaclab`).
 
-## Installation 
-- Install Isaac Lab by following the [installation guide](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html).
-- Install the Unitree RL IsaacLab standalone environments.
-
-  - Clone or copy this repository separately from the Isaac Lab installation (i.e. outside the `IsaacLab` directory):
-
-    ```bash
-    git clone https://github.com/sallu-786/unitree_rl_lab_working_repo.git
-    ```
-  - Use a python interpreter that has Isaac Lab installed, install the library in editable mode using:
-
-    ```bash
-    conda activate env_isaaclab
-    ./unitree_rl_lab.sh -i
-    # restart your shell to activate the environment changes.
-    ```
-- Download unitree robot description and missing Onnx files
-  Download and place the missing library files inside deploy/thirdparty/onnxruntime-linux-x64-1.22.0/lib/
-  ```
-  wget https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-linux-x64-1.22.0.tgz
-  tar -xzf onnxruntime-linux-x64-1.22.0.tgz
-  ```
-  Download Robot description(USD or URDF) files
-
-  *Method 1: Using USD Files*
-  - Download unitree usd files from [unitree_model](https://huggingface.co/datasets/unitreerobotics/unitree_model/tree/main), keeping folder structure
-    ```bash
-    git clone https://huggingface.co/datasets/unitreerobotics/unitree_model
-    ```
-  - Config `UNITREE_MODEL_DIR` in `source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py`.
-
-    ```bash
-    UNITREE_MODEL_DIR = "</home/user/projects/unitree_usd>"
-    ```
-
-  *Method 2: Using URDF Files [Recommended]* Only for Isaacsim >= 5.0
-  -  Download unitree robot urdf files from [unitree_ros](https://github.com/unitreerobotics/unitree_ros)
-      ```
-      git clone https://github.com/unitreerobotics/unitree_ros.git
-      ```
-  - Config `UNITREE_ROS_DIR` in `source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py`.
-    ```bash
-    UNITREE_ROS_DIR = "</home/user/projects/unitree_ros/unitree_ros>"
-    ```
-  - [Optional]: change *robot_cfg.spawn* if you want to use urdf files
-
-
-
-- Verify that the environments are correctly installed by:
-
-  - Listing the available tasks:
-
-    ```bash
-    ./unitree_rl_lab.sh -l # This is a faster version than isaaclab
-    ```
-  - Running a task:
-
-    ```bash
-    ./unitree_rl_lab.sh -t --task Unitree-G1-29dof-Velocity # support for autocomplete task-name
-    # same as
-    python scripts/rsl_rl/train.py --headless --task Unitree-G1-29dof-Velocity
-    ```
-  - Inference with a trained agent:
-
-    ```bash
-    ./unitree_rl_lab.sh -p --task Unitree-G1-29dof-Velocity # support for autocomplete task-name
-    # same as
-    python scripts/rsl_rl/play.py --task Unitree-G1-29dof-Velocity
-    ```
-
-## Deploy
-
-After the model training is completed, we need to perform sim2sim on the trained strategy in Mujoco to test the performance of the model.
-Then deploy sim2real.
-
-### Setup
-
+### Clone & Install
 ```bash
-# Install dependencies
-sudo apt install -y libyaml-cpp-dev libboost-all-dev libeigen3-dev libspdlog-dev libfmt-dev
-# Install unitree_sdk2
-git clone git@github.com:unitreerobotics/unitree_sdk2.git
-cd unitree_sdk2
-mkdir build && cd build
-cmake .. -DBUILD_EXAMPLES=OFF # Install on the /usr/local directory
-sudo make install
-# Compile the robot_controller
-cd unitree_rl_lab_working_repo/deploy/robots/g1_29dof # or other robots
-mkdir build && cd build
-cmake .. && make
-```
-
-### Sim2Sim
-
-Installing the [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco?tab=readme-ov-file#installation).
-
-- Set the `robot` at `/simulate/config.yaml` to g1
-- Set `domain_id` to 0
-- Set `enable_elastic_hand` to 1
-- Set `use_joystck` to 1.
-
-```bash
-# start simulation
-cd unitree_mujoco/simulate/build
-./unitree_mujoco
-# ./unitree_mujoco -i 0 -n eth0 -r g1 -s scene_29dof.xml # alternative
-```
-
-```bash
-cd unitree_rl_lab_working_repo/deploy/robots/g1_29dof/build
-./go2_ctrl
-# 1. press [L2 + Up] to set the robot to stand up
-# 2. Click the mujoco window, and then press 8 to make the robot feet touch the ground.
-# 3. Press [R1 + X] to run the policy.
-# 4. Click the mujoco window, and then press 9 to disable the elastic band.
-```
-
-### Sim2Real
-
-You can use this program to control the robot directly, but make sure the on-borad control program has been closed.
-
-```bash
-./go2_ctrl --network eth0 # eth0 is the network interface name.
-```
-
-### Sim2Sim/Sim2Real with Web Portal (Tested for Go2 only)
-install websocketd using
-
-
-```bash
-sudo apt install websocketd
-```
-If simulation run
-
-```bash
-# start simulation
-cd unitree_mujoco/simulate/build
-./unitree_mujoco
-```
-
-in another terminal run 
-```bash
+git clone https://github.com/sallu-786/unitree_rl_lab_working_repo.git
 cd unitree_rl_lab_working_repo
-./web_portal.sh #make sure "NETWORK_IFACE" is correctly set in this script, use ip addr to find your interface used to connect to robot
+
+conda activate env_isaaclab
+./unitree_rl_lab.sh -i
 ```
-For real robot you dont need to run ./unitree_mujoco just run ./web_portal.sh with correct network interface
 
+### Download Robot Models (USD or URDF)
+Clone the Unitree model repo inside this repository (or set `UNITREE_MODEL_DIR` / `UNITREE_ROS_DIR`):
 
-## Acknowledgements
+```bash
+# Option A: USD models (default)
+git clone https://huggingface.co/datasets/unitreerobotics/unitree_model
 
-This repository is built upon the support and contributions of the following open-source projects. Special thanks to:
+# Option B: URDF models (Isaac Sim >= 5.0)
+git clone https://github.com/unitreerobotics/unitree_ros.git
+```
 
-- [IsaacLab](https://github.com/isaac-sim/IsaacLab): The foundation for training and running codes.
-- [mujoco](https://github.com/google-deepmind/mujoco.git): Providing powerful simulation functionalities.
-- [robot_lab](https://github.com/fan-ziqi/robot_lab): Referenced for project structure and parts of the implementation.
-- [whole_body_tracking](https://github.com/HybridRobotics/whole_body_tracking): Versatile humanoid control framework for motion tracking.
+By default, `source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py` resolves `./unitree_model/` and `./unitree_ros` relative to the repo root, or you can override them via environment variables:
+```bash
+export UNITREE_MODEL_DIR=/path/to/unitree_model/
+export UNITREE_ROS_DIR=/path/to/unitree_ros
+```
+
+### Train & Play
+```bash
+# List available tasks
+./unitree_rl_lab.sh -l
+
+# Train (example: Go2 velocity)
+python scripts/rsl_rl/train.py --headless --task Unitree-Go2-Velocity
+
+# Evaluate & export ONNX/JIT policy
+python scripts/rsl_rl/play.py --task Unitree-Go2-Velocity
+```
+
+---
+
+## 2. Deployment Build (Sim2Sim & Sim2Real)
+
+### Install Dependencies & `unitree_sdk2`
+```bash
+sudo apt update && sudo apt install -y \
+  libyaml-cpp-dev libboost-all-dev libeigen3-dev libspdlog-dev libfmt-dev websocketd
+
+git clone https://github.com/unitreerobotics/unitree_sdk2.git
+cd unitree_sdk2 && mkdir build && cd build
+cmake .. -DBUILD_EXAMPLES=OFF
+sudo make install
+```
+
+### Download ONNX Runtime Library
+Place the `onnxruntime-linux-x64-1.22.0` library files in `deploy/thirdparty/onnxruntime-linux-x64-1.22.0/lib/`:
+```bash
+wget https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-linux-x64-1.22.0.tgz
+tar -xzf onnxruntime-linux-x64-1.22.0.tgz
+cp -r onnxruntime-linux-x64-1.22.0/lib/* deploy/thirdparty/onnxruntime-linux-x64-1.22.0/lib/
+```
+
+### Build the Go2 Controllers
+```bash
+cd deploy/robots/go2
+mkdir -p build && cd build
+cmake .. && make -j
+```
+This builds both `go2_ctrl` (Sim2Sim) and `go2_ctrl_new` (real Go2 with automatic `MotionSwitcherClient` handling).
+
+---
+
+## 3. Running the Go2 Web Control Portal
+
+### Option A: MuJoCo Sim2Sim
+1. Start [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) configured for Go2 (`domain_id: 0`, `robot: go2`):
+   ```bash
+   cd /path/to/unitree_mujoco/simulate/build
+   ./unitree_mujoco
+   ```
+2. Launch the web portal (pass your loopback or active network interface, e.g. `lo` or `eth0`):
+   ```bash
+   cd unitree_rl_lab_working_repo
+   ./web_portal.sh eth0
+   ```
+3. Open **http://localhost:8889/index.html** in your browser.
+
+### Option B: Physical Unitree Go2 (Sim2Real)
+1. Connect your PC to the Go2 network and identify the interface name with `ip addr` (e.g. `eth0`).
+2. Keep the physical Unitree remote controller within reach as your hardware E-stop.
+3. Launch the real-robot portal (automatically releases/restores built-in sport mode via `MotionSwitcherClient`):
+   ```bash
+   cd unitree_rl_lab_working_repo
+   ./web_portal_new.sh eth0
+   ```
+4. Open **http://localhost:8889/index.html** in your browser.
+
+---
+
+## License & Attribution
+
+Licensed under the **Apache License 2.0** — see [LICENCE](LICENCE) for details.
+
+This repository is derived from [unitreerobotics/unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab) (Copyright Unitree Robotics Co., Ltd., Apache-2.0), with modifications for Go2 web control, safety crouch states, and 3D Digital Twin telemetry. Third-party licenses (Isaac Lab BSD-3-Clause, ONNX Runtime MIT) are retained in `doc/licenses/`.
