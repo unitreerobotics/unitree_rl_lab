@@ -194,16 +194,6 @@ h1 {
   border-color: var(--accent);
 }
 
-.tested-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: rgba(245, 158, 11, 0.14);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.35);
-}
-
 
 /* =========================================================
    CONNECTION STATUS
@@ -607,7 +597,7 @@ h1 {
     <label class="robot-selector" for="robot-select">
       <span data-i18n="robotLabel">Robot</span>
       <select id="robot-select" class="robot-select">
-        <option value="go2">Go2 (12-DoF) — Tested</option>
+        <option value="go2">Go2 (12-DoF)</option>
         <option value="go2w">Go2W (16-DoF)</option>
         <option value="b2">B2 (12-DoF)</option>
         <option value="h1">H1 (19-DoF)</option>
@@ -615,10 +605,6 @@ h1 {
         <option value="g1_29dof">G1 (29-DoF)</option>
       </select>
     </label>
-
-    <span class="tested-badge" data-i18n="testedNotice">
-      Tested on Go2 only
-    </span>
 
   </div>
 
@@ -772,9 +758,6 @@ const translations = {
     robotLabel:
       "Robot",
 
-    testedNotice:
-      "Tested on Go2 only",
-
     connected:
       "Connected to control server",
 
@@ -812,9 +795,6 @@ const translations = {
 
     robotLabel:
       "ロボット",
-
-    testedNotice:
-      "Go2のみで動作確認済み",
 
     connected:
       "コントロールサーバーに接続済み",
