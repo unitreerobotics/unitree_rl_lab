@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Go2 Controller</title>
+<title>Unitree RL Controller</title>
 
 <!-- =========================================================
      THREE.JS + URDF LOADER
@@ -155,6 +155,53 @@ h1 {
   color: white;
 
   border-color: var(--accent);
+}
+
+.robot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: rgba(32, 36, 42, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.robot-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.robot-select {
+  background: #14181e;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.robot-select:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+
+.tested-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
 
@@ -514,7 +561,7 @@ h1 {
     <div>
 
       <h1 data-i18n="title">
-        Go2 Controller
+        Unitree RL Controller
       </h1>
 
       <div class="subtitle">
@@ -547,6 +594,31 @@ h1 {
       </button>
 
     </div>
+
+  </div>
+
+
+  <!-- =====================================================
+       ROBOT SELECTOR
+       ===================================================== -->
+
+  <div class="robot-bar">
+
+    <label class="robot-selector" for="robot-select">
+      <span data-i18n="robotLabel">Robot</span>
+      <select id="robot-select" class="robot-select">
+        <option value="go2">Go2 (12-DoF) — Tested</option>
+        <option value="go2w">Go2W (16-DoF)</option>
+        <option value="b2">B2 (12-DoF)</option>
+        <option value="h1">H1 (19-DoF)</option>
+        <option value="g1_23dof">G1 (23-DoF)</option>
+        <option value="g1_29dof">G1 (29-DoF)</option>
+      </select>
+    </label>
+
+    <span class="tested-badge" data-i18n="testedNotice">
+      Tested on Go2 only
+    </span>
 
   </div>
 
@@ -624,16 +696,8 @@ h1 {
   <!-- =====================================================
        DIGITAL TWIN
        
-       ONLY JOINT VALUES ARE USED FOR NOW.
-       
-       No:
-         - odometry
-         - position
-         - yaw
-         - body pose
-         - body height
-       
-       q[12] controls the 12 Go2 joints.
+       Supports all bundled Unitree URDF models (Go2, Go2W,
+       B2, H1, G1-23DoF, G1-29DoF). Tested on Go2 only.
        ===================================================== -->
 
   <div class="twin-section">
@@ -700,10 +764,16 @@ const translations = {
   en: {
 
     title:
-      "Go2 Controller",
+      "Unitree RL Controller",
 
     subtitlePrefix:
       "Control panel",
+
+    robotLabel:
+      "Robot",
+
+    testedNotice:
+      "Tested on Go2 only",
 
     connected:
       "Connected to control server",
@@ -735,10 +805,16 @@ const translations = {
   ja: {
 
     title:
-      "Go2 コントローラー",
+      "Unitree RL コントローラー",
 
     subtitlePrefix:
       "コントロールパネル",
+
+    robotLabel:
+      "ロボット",
+
+    testedNotice:
+      "Go2のみで動作確認済み",
 
     connected:
       "コントロールサーバーに接続済み",
@@ -763,8 +839,6 @@ const translations = {
 
     twinLabel:
       "デジタルツイン"
-
-    
 
   }
 
@@ -1537,53 +1611,206 @@ scene.add(
 
 
 /* =========================================================
-   JOINT ORDER
+   ROBOT PROFILES (ALL BUNDLED UNITREE ROBOTS — TESTED ON GO2 ONLY)
    ========================================================= */
 
-const ORDER =
-[
-  "FR",
-  "FL",
-  "RR",
-  "RL"
+const QUADRUPED_12_JOINTS = [
+  "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint",
+  "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint",
+  "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint",
+  "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint"
 ];
 
+const ROBOT_PROFILES = {
+  go2: {
+    label: "Unitree Go2",
+    urdf: "./unitree_ros/robots/go2_description/urdf/go2_description.urdf",
+    standHeight: 0.32,
+    camPos: [1.1, 0.65, 1.1],
+    camTarget: [0, 0.2, 0],
+    jointNames: QUADRUPED_12_JOINTS,
+    standPose: [
+      0.0, 0.8, -1.5,
+      0.0, 0.8, -1.5,
+      0.0, 0.8, -1.5,
+      0.0, 0.8, -1.5
+    ]
+  },
+  go2w: {
+    label: "Unitree Go2W",
+    urdf: "./unitree_ros/robots/go2w_description/urdf/go2w_description.urdf",
+    standHeight: 0.42,
+    camPos: [1.25, 0.75, 1.25],
+    camTarget: [0, 0.28, 0],
+    jointNames: [
+      ...QUADRUPED_12_JOINTS,
+      "FR_foot_joint", "FL_foot_joint", "RR_foot_joint", "RL_foot_joint"
+    ],
+    standPose: [
+      0.0, 0.8, -1.5,
+      0.0, 0.8, -1.5,
+      0.0, 0.8, -1.5,
+      0.0, 0.8, -1.5,
+      0.0, 0.0, 0.0, 0.0
+    ]
+  },
+  b2: {
+    label: "Unitree B2",
+    urdf: "./unitree_ros/robots/b2_description/urdf/b2_description.urdf",
+    standHeight: 0.55,
+    camPos: [1.7, 1.0, 1.7],
+    camTarget: [0, 0.4, 0],
+    jointNames: QUADRUPED_12_JOINTS,
+    standPose: [
+      -0.1, 0.8, -1.5,
+      0.1, 0.8, -1.5,
+      -0.1, 1.0, -1.5,
+      0.1, 1.0, -1.5
+    ]
+  },
+  h1: {
+    label: "Unitree H1",
+    urdf: "./unitree_ros/robots/h1_description/urdf/h1.urdf",
+    standHeight: 1.05,
+    camPos: [2.3, 1.45, 2.3],
+    camTarget: [0, 0.9, 0],
+    jointNames: [
+      "right_hip_roll_joint",
+      "right_hip_pitch_joint",
+      "right_knee_joint",
+      "left_hip_roll_joint",
+      "left_hip_pitch_joint",
+      "left_knee_joint",
+      "torso_joint",
+      "left_hip_yaw_joint",
+      "right_hip_yaw_joint",
+      "",
+      "left_ankle_joint",
+      "right_ankle_joint",
+      "right_shoulder_pitch_joint",
+      "right_shoulder_roll_joint",
+      "right_shoulder_yaw_joint",
+      "right_elbow_joint",
+      "left_shoulder_pitch_joint",
+      "left_shoulder_roll_joint",
+      "left_shoulder_yaw_joint",
+      "left_elbow_joint"
+    ],
+    standPose: [
+      0.0, -0.1, 0.3,
+      0.0, -0.1, 0.3,
+      0.0, 0.0, 0.0,
+      0.0,
+      -0.2, -0.2,
+      0.2, 0.0, 0.0, 0.32,
+      0.2, 0.0, 0.0, 0.32
+    ]
+  },
+  g1_23dof: {
+    label: "Unitree G1 (23-DoF)",
+    urdf: "./unitree_ros/robots/g1_description/g1_23dof_rev_1_0.urdf",
+    standHeight: 0.78,
+    camPos: [1.8, 1.15, 1.8],
+    camTarget: [0, 0.65, 0],
+    jointNames: [
+      "left_hip_pitch_joint",
+      "left_hip_roll_joint",
+      "left_hip_yaw_joint",
+      "left_knee_joint",
+      "left_ankle_pitch_joint",
+      "left_ankle_roll_joint",
+      "right_hip_pitch_joint",
+      "right_hip_roll_joint",
+      "right_hip_yaw_joint",
+      "right_knee_joint",
+      "right_ankle_pitch_joint",
+      "right_ankle_roll_joint",
+      "waist_yaw_joint",
+      "",
+      "",
+      "left_shoulder_pitch_joint",
+      "left_shoulder_roll_joint",
+      "left_shoulder_yaw_joint",
+      "left_elbow_joint",
+      "left_wrist_roll_joint",
+      "",
+      "",
+      "right_shoulder_pitch_joint",
+      "right_shoulder_roll_joint",
+      "right_shoulder_yaw_joint",
+      "right_elbow_joint",
+      "right_wrist_roll_joint"
+    ],
+    standPose: [
+      -0.1, 0.0, 0.0, 0.3, -0.2, 0.0,
+      -0.1, 0.0, 0.0, 0.3, -0.2, 0.0,
+      0.0, 0.0, 0.0,
+      0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0,
+      0.3, -0.25, 0.0, 0.97, -0.15
+    ]
+  },
+  g1_29dof: {
+    label: "Unitree G1 (29-DoF)",
+    urdf: "./unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf",
+    standHeight: 0.78,
+    camPos: [1.8, 1.15, 1.8],
+    camTarget: [0, 0.65, 0],
+    jointNames: [
+      "left_hip_pitch_joint",
+      "left_hip_roll_joint",
+      "left_hip_yaw_joint",
+      "left_knee_joint",
+      "left_ankle_pitch_joint",
+      "left_ankle_roll_joint",
+      "right_hip_pitch_joint",
+      "right_hip_roll_joint",
+      "right_hip_yaw_joint",
+      "right_knee_joint",
+      "right_ankle_pitch_joint",
+      "right_ankle_roll_joint",
+      "waist_yaw_joint",
+      "waist_roll_joint",
+      "waist_pitch_joint",
+      "left_shoulder_pitch_joint",
+      "left_shoulder_roll_joint",
+      "left_shoulder_yaw_joint",
+      "left_elbow_joint",
+      "left_wrist_roll_joint",
+      "left_wrist_pitch_joint",
+      "left_wrist_yaw_joint",
+      "right_shoulder_pitch_joint",
+      "right_shoulder_roll_joint",
+      "right_shoulder_yaw_joint",
+      "right_elbow_joint",
+      "right_wrist_roll_joint",
+      "right_wrist_pitch_joint",
+      "right_wrist_yaw_joint"
+    ],
+    standPose: [
+      -0.1, 0.0, 0.0, 0.3, -0.2, 0.0,
+      -0.1, 0.0, 0.0, 0.3, -0.2, 0.0,
+      0.0, 0.0, 0.0,
+      0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0,
+      0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0
+    ]
+  }
+};
 
-const JOINTS =
-[
-  "hip",
-  "thigh",
-  "calf"
-];
-
-
-/* =========================================================
-   INITIAL STANDING POSE
-   ========================================================= */
-
-const STAND =
-[
-  0.0, 0.8, -1.5,
-  0.0, 0.8, -1.5,
-  0.0, 0.8, -1.5,
-  0.0, 0.8, -1.5
-];
-
-
-let robot =
-  null;
+let currentRobotId = "go2";
+let currentProfile = ROBOT_PROFILES.go2;
+let robot = null;
+let loadSeq = 0;
 
 
 /* =========================================================
    LAST STATE TIME
    ========================================================= */
 
-let lastStateTime =0;
+let lastStateTime = 0;
 const bodyQuat = new THREE.Quaternion();
 
 window.updateTwin = (q, quat) => {
-  // console.log("quat received:", quat);
-  if (!robot || !Array.isArray(q) || q.length < 12) return;
+  if (!robot || !Array.isArray(q) || q.length === 0) return;
 
   setJointPositions(q);
 
@@ -1603,103 +1830,90 @@ window.updateTwin = (q, quat) => {
    URDF LOADER
    ========================================================= */
 
-const loader =
-  new URDFLoader();
+const loader = new URDFLoader();
 
-
-loader.packages =
-{
-  go2_description:
-    "./go2_description"
+loader.packages = {
+  go2_description: "./unitree_ros/robots/go2_description",
+  go2w_description: "./unitree_ros/robots/go2w_description",
+  b2_description: "./unitree_ros/robots/b2_description",
+  h1_description: "./unitree_ros/robots/h1_description",
+  g1_description: "./unitree_ros/robots/g1_description"
 };
 
 
 /* =========================================================
-   LOAD ROBOT
+   LOAD ROBOT PROFILE
    ========================================================= */
 
-loader.load(
+function loadRobotProfile(robotId)
+{
+  const id = ROBOT_PROFILES[robotId] ? robotId : "go2";
+  const profile = ROBOT_PROFILES[id];
+  const seq = ++loadSeq;
 
-  "./go2_description/urdf/go2_description.urdf",
+  currentRobotId = id;
+  currentProfile = profile;
 
-  (r) =>
-  {
-
-    robot =
-      r;
-
-
-    world.add(
-      robot
-    );
-
-
-    /*
-     * Start at the known
-     * standing configuration.
-     */
-
-    setJointPositions(
-      STAND
-    );
-
-
-    lastStateTime =
-      0;
-
-
-    setTwinStatus(
-      "Model ready - waiting for robot state",
-      false
-    );
-
-
-    if (
-      typeof window.log ===
-      "function"
-    )
-    {
-
-      window.log(
-        "Twin: Go2 URDF loaded successfully"
-      );
-
-    }
-
-  },
-
-  undefined,
-
-  (err) =>
-  {
-
-    setTwinStatus(
-      "Model failed to load",
-      false
-    );
-
-
-    if (
-      typeof window.log ===
-      "function"
-    )
-    {
-
-      window.log(
-        "Twin: failed to load URDF: " +
-        (
-          err &&
-          err.message
-            ? err.message
-            : err
-        )
-      );
-
-    }
-
+  try {
+    localStorage.setItem("unitree_ctrl_robot", id);
+  } catch (e) {
+    /* ignore */
   }
 
-);
+  const selectEl = document.getElementById("robot-select");
+  if (selectEl && selectEl.value !== id) {
+    selectEl.value = id;
+  }
+
+  if (robot) {
+    world.remove(robot);
+    robot = null;
+  }
+
+  world.position.y = profile.standHeight;
+  camera.position.set(...profile.camPos);
+  controls.target.set(...profile.camTarget);
+  controls.update();
+
+  lastStateTime = 0;
+  setTwinStatus(`Loading ${profile.label}...`, false);
+
+  loader.load(
+    profile.urdf,
+    (r) => {
+      if (seq !== loadSeq) return;
+
+      robot = r;
+      world.add(robot);
+      setJointPositions(profile.standPose);
+      lastStateTime = 0;
+
+      setTwinStatus(
+        `${profile.label} ready - waiting for robot state`,
+        false
+      );
+
+      if (typeof window.log === "function") {
+        window.log(
+          `Twin: ${profile.label} URDF loaded (${profile.urdf})`
+        );
+      }
+    },
+    undefined,
+    (err) => {
+      if (seq !== loadSeq) return;
+
+      setTwinStatus("Model failed to load", false);
+
+      if (typeof window.log === "function") {
+        window.log(
+          `Twin: failed to load ${profile.label} URDF: ` +
+          (err && err.message ? err.message : err)
+        );
+      }
+    }
+  );
+}
 
 
 /* =========================================================
@@ -1708,58 +1922,58 @@ loader.load(
 
 function setJointPositions(q)
 {
-
-  if (
-    !robot ||
-    !Array.isArray(q) ||
-    q.length < 12
-  )
-  {
+  if (!robot || !Array.isArray(q) || q.length === 0) {
     return;
   }
 
+  const names = currentProfile.jointNames;
+  const count = Math.min(names.length, q.length);
 
-  ORDER.forEach(
-    (leg, i) =>
-    {
+  for (let i = 0; i < count; i++) {
+    const jointName = names[i];
+    const jointValue = q[i];
 
-      JOINTS.forEach(
-        (joint, k) =>
-        {
-
-          const jointName =
-            `${leg}_${joint}_joint`;
-
-
-          const jointValue =
-            q[
-              i * 3 + k
-            ];
-
-
-          if (
-            typeof jointValue ===
-              "number" &&
-            Number.isFinite(
-              jointValue
-            )
-          )
-          {
-
-            robot.setJointValue(
-              jointName,
-              jointValue
-            );
-
-          }
-
-        }
-      );
-
+    if (
+      jointName &&
+      typeof jointValue === "number" &&
+      Number.isFinite(jointValue)
+    ) {
+      robot.setJointValue(jointName, jointValue);
     }
-  );
-
+  }
 }
+
+
+/* =========================================================
+   INITIALIZE ROBOT SELECTION (URL ?robot=... > localStorage > go2)
+   ========================================================= */
+
+const robotSelectEl = document.getElementById("robot-select");
+const urlRobot = new URLSearchParams(window.location.search).get("robot");
+let savedRobot = null;
+try {
+  savedRobot = localStorage.getItem("unitree_ctrl_robot");
+} catch (e) {
+  /* ignore */
+}
+
+const initialRobot =
+  (urlRobot && ROBOT_PROFILES[urlRobot] ? urlRobot : null) ||
+  (savedRobot && ROBOT_PROFILES[savedRobot] ? savedRobot : null) ||
+  "go2";
+
+if (robotSelectEl) {
+  robotSelectEl.value = initialRobot;
+  robotSelectEl.addEventListener("change", (evt) => {
+    const nextId = evt.target.value;
+    const url = new URL(window.location.href);
+    url.searchParams.set("robot", nextId);
+    window.history.replaceState({}, "", url);
+    loadRobotProfile(nextId);
+  });
+}
+
+loadRobotProfile(initialRobot);
 
 
 /* =========================================================

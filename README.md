@@ -1,10 +1,12 @@
-# Unitree RL Lab — Go2 RL & Web 3D Digital Twin
+# Unitree RL Lab — RL & Web 3D Digital Twin
 
 [![IsaacSim](https://img.shields.io/badge/IsaacSim-5.1.0-blue.svg)](https://docs.omniverse.nvidia.com/isaacsim/latest/overview.html)
 [![Isaac Lab](https://img.shields.io/badge/IsaacLab-2.3.0-blue.svg)](https://isaac-sim.github.io/IsaacLab)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg)](LICENCE)
 
-Reinforcement learning training, MuJoCo Sim2Sim verification, and Sim2Real deployment for Unitree robots (**Go2**, **H1**, **G1-29dof**), extended with a **browser-based Go2 Web Control Portal** and live **Three.js 3D Digital Twin** (`index.html`).
+Reinforcement learning training, MuJoCo Sim2Sim verification, and Sim2Real deployment for Unitree robots (**Go2**, **Go2W**, **B2**, **H1**, **G1-23dof**, **G1-29dof**), extended with a **browser-based Web Control Portal** and live **Three.js 3D Digital Twin** (`index.html`).
+
+> **Note:** All bundled robots are supported in training configs and the Web Portal 3D Digital Twin selector, **but end-to-end deployment and the Web Control Portal have been tested on Unitree Go2 only.**
 
 ---
 
@@ -15,7 +17,7 @@ Reinforcement learning training, MuJoCo Sim2Sim verification, and Sim2Real deplo
   - `go2_ctrl` (`main.cpp`) — WebSocket + FSM controller with real-time 3D Digital Twin telemetry (for **MuJoCo Sim2Sim**).
   - `go2_ctrl_new` (`main_new.cpp`) — Adds automatic `MotionSwitcherClient` release/restore for **physical Unitree Go2** hardware.
   - Includes safe crouch/stand FSM states (`State_Crouch.h`, `State_FixStand.h`, `State_RLBase.h`).
-- **Browser Web Portal & 3D Digital Twin (`index.html`):** Connect/disconnect, start/stop RL walking policy, E-stop, live activity logs, English/Japanese UI toggle, and live Three.js URDF visualization (`go2_description/`).
+- **Browser Web Portal & 3D Digital Twin (`index.html`):** Supports selecting all bundled Unitree robots (`go2`, `go2w`, `b2`, `h1`, `g1_23dof`, `g1_29dof`) from `unitree_ros/robots/`, connect/disconnect, start/stop RL walking policy, E-stop, live activity logs, and English/Japanese UI toggle *(tested on Go2 only)*.
 
 ---
 
@@ -81,40 +83,45 @@ tar -xzf onnxruntime-linux-x64-1.22.0.tgz
 cp -r onnxruntime-linux-x64-1.22.0/lib/* deploy/thirdparty/onnxruntime-linux-x64-1.22.0/lib/
 ```
 
-### Build the Go2 Controllers
+### Build a Robot Controller
+Replace `go2` with your target robot (`go2`, `go2w`, `b2`, `h1`, `g1_23dof`, `g1_29dof`):
 ```bash
 cd deploy/robots/go2
 mkdir -p build && cd build
 cmake .. && make -j
 ```
-This builds both `go2_ctrl` (Sim2Sim) and `go2_ctrl_new` (real Go2 with automatic `MotionSwitcherClient` handling).
+For `go2`, this builds both `go2_ctrl` (Sim2Sim) and `go2_ctrl_new` (real Go2 with automatic `MotionSwitcherClient` handling).
 
 ---
 
-## 3. Running the Go2 Web Control Portal
+## 3. Running the Web Control Portal (All Robots — Tested on Go2 Only)
+
+The web portal (`index.html`, `web_portal.sh`, `web_portal_new.sh`) supports switching between all bundled robots (**`go2`**, **`go2w`**, **`b2`**, **`h1`**, **`g1_23dof`**, **`g1_29dof`**) via the UI dropdown, CLI argument, or URL parameter (`?robot=<id>`).
+
+> **Tested on Go2 only:** Live WebSocket control and real-hardware verification have been tested **only on Go2**. Non-Go2 C++ controllers (`deploy/robots/<robot>/main.cpp`) currently use standard Unitree CLI/joystick input by default and require porting the JSON stdin/stdout WebSocket bridge from `deploy/robots/go2/main.cpp` for live web button/state streaming.
 
 ### Option A: MuJoCo Sim2Sim
-1. Start [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) configured for Go2 (`domain_id: 0`, `robot: go2`):
+1. Start [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco) configured for your robot (e.g. `domain_id: 0`, `robot: go2`):
    ```bash
    cd /path/to/unitree_mujoco/simulate/build
    ./unitree_mujoco
    ```
-2. Launch the web portal (pass your loopback or active network interface, e.g. `lo` or `eth0`):
+2. Launch the web portal (`./web_portal.sh [robot] [network_interface]`, defaults to `go2 eth0`):
    ```bash
    cd unitree_rl_lab_working_repo
-   ./web_portal.sh eth0
+   ./web_portal.sh go2 eth0        # or: ./web_portal.sh g1_29dof lo
    ```
-3. Open **http://localhost:8889/index.html** in your browser.
+3. Open **http://localhost:8889/index.html?robot=go2** (or switch robots in the top dropdown).
 
-### Option B: Physical Unitree Go2 (Sim2Real)
-1. Connect your PC to the Go2 network and identify the interface name with `ip addr` (e.g. `eth0`).
+### Option B: Physical Robot (Sim2Real — Tested on Go2 Only)
+1. Connect your PC to the robot network and identify the interface name with `ip addr` (e.g. `eth0`).
 2. Keep the physical Unitree remote controller within reach as your hardware E-stop.
-3. Launch the real-robot portal (automatically releases/restores built-in sport mode via `MotionSwitcherClient`):
+3. Launch the real-robot portal (for Go2, automatically releases/restores built-in sport mode via `MotionSwitcherClient`):
    ```bash
    cd unitree_rl_lab_working_repo
-   ./web_portal_new.sh eth0
+   ./web_portal_new.sh go2 eth0
    ```
-4. Open **http://localhost:8889/index.html** in your browser.
+4. Open **http://localhost:8889/index.html?robot=go2** in your browser.
 
 ---
 
