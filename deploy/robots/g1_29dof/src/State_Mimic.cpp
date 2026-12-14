@@ -142,6 +142,8 @@ State_Mimic::State_Mimic(int state_mode, std::string state_string)
         articulation
     );
     env->alg = std::make_unique<isaaclab::OrtRunner>(policy_dir / "exported" / "policy.onnx");
+    // Run the policy once, so a policy that throws on these observations stops the controller now, before the robot moves.
+    env->alg->act(env->observation_manager->compute());
 
     const auto & joy = FSMState::lowstate->joystick;
     this->registered_checks.emplace_back(
