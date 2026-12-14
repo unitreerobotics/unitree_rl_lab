@@ -23,35 +23,28 @@ Reinforcement learning training, MuJoCo Sim2Sim verification, and Sim2Real deplo
 
 ### Prerequisites
 - [Isaac Lab](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html) installed in a conda environment (e.g. `env_isaaclab`).
-- [Git LFS](https://git-lfs.com/) installed (`sudo apt install git-lfs && git lfs install`) — required to download the 3D mesh assets (`go2_description/dae/*.dae`) for the Digital Twin.
+- [Git LFS](https://git-lfs.com/) installed (`sudo apt install git-lfs && git lfs install`) — required to download all bundled robot USD models, URDF meshes, and Digital Twin assets directly with this repo (no separate Hugging Face or `unitree_ros` download needed).
 
 ### Clone & Install
 ```bash
 git lfs install
 git clone https://github.com/sallu-786/unitree_rl_lab_working_repo.git
 cd unitree_rl_lab_working_repo
-git lfs pull   # ensure large 3D mesh / media assets are downloaded
+git lfs pull   # downloads bundled USD models, URDF meshes, and 3D Digital Twin assets
 
 conda activate env_isaaclab
 ./unitree_rl_lab.sh -i
 ```
 
-### Download Robot Models (USD or URDF)
-Clone the Unitree model repo inside this repository (or set `UNITREE_MODEL_DIR` / `UNITREE_ROS_DIR`):
+### Robot Models (USD Default & URDF Included)
+Both **USD** (`unitree_model/`) and **URDF** (`unitree_ros/robots/`) models for Go2, Go2W, B2, H1, and G1 are bundled directly in this repository via Git LFS, and their paths are **automatically resolved** in `source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py`:
 
-```bash
-# Option A: USD models (default)
-git clone https://huggingface.co/datasets/unitreerobotics/unitree_model
-
-# Option B: URDF models (Isaac Sim >= 5.0)
-git clone https://github.com/unitreerobotics/unitree_ros.git
-```
-
-By default, `source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py` resolves `./unitree_model/` and `./unitree_ros` relative to the repo root, or you can override them via environment variables:
-```bash
-export UNITREE_MODEL_DIR=/path/to/unitree_model/
-export UNITREE_ROS_DIR=/path/to/unitree_ros
-```
+- **Default:** Uses **USD** models (`unitree_model/`). No configuration edits needed.
+- **Switch to URDF (optional, Isaac Sim >= 5.0):**
+  ```bash
+  export UNITREE_ASSET_FORMAT=urdf
+  ```
+- *(Optional)* You can still point to custom asset folders with `UNITREE_MODEL_DIR` or `UNITREE_ROS_DIR`.
 
 ### Train & Play
 ```bash

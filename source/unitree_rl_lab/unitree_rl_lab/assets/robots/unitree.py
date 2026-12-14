@@ -9,20 +9,20 @@ Reference: https://github.com/unitreerobotics/unitree_ros
 """
 
 import os
+from pathlib import Path
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import configclass
 
-import os
-from pathlib import Path
-
 from unitree_rl_lab.assets.robots import unitree_actuators
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
-UNITREE_MODEL_DIR = os.environ.get("UNITREE_MODEL_DIR", str(_REPO_ROOT / "unitree_model") + "/")
+UNITREE_MODEL_DIR = os.environ.get("UNITREE_MODEL_DIR", str(_REPO_ROOT / "unitree_model"))
 UNITREE_ROS_DIR = os.environ.get("UNITREE_ROS_DIR", str(_REPO_ROOT / "unitree_ros"))
+# Default robot asset format: "usd" (set UNITREE_ASSET_FORMAT=urdf to use bundled URDFs)
+UNITREE_ASSET_FORMAT = os.environ.get("UNITREE_ASSET_FORMAT", "usd").strip().lower()
 
 
 @configclass
@@ -96,12 +96,18 @@ class UnitreeUrdfFileCfg(sim_utils.UrdfFileCfg):
 
 """ Configuration for the Unitree robots."""
 
+
+def _unitree_spawn(usd_rel: str, urdf_rel: str):
+    """Select bundled USD (default) or URDF spawn config with auto-resolved repo paths."""
+    if UNITREE_ASSET_FORMAT == "urdf":
+        return UnitreeUrdfFileCfg(asset_path=f"{UNITREE_ROS_DIR}/{urdf_rel}")
+    return UnitreeUsdFileCfg(usd_path=f"{UNITREE_MODEL_DIR}/{usd_rel}")
+
+
 UNITREE_GO2_CFG = UnitreeArticulationCfg(
-    # spawn=UnitreeUrdfFileCfg(
-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/go2_description/urdf/go2_description.urdf",
-    # ),
-    spawn=UnitreeUsdFileCfg(
-        usd_path=f"{UNITREE_MODEL_DIR}/Go2/usd/go2.usd",
+    spawn=_unitree_spawn(
+        usd_rel="Go2/usd/go2.usd",
+        urdf_rel="robots/go2_description/urdf/go2_description.urdf",
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 0.4),
@@ -133,11 +139,9 @@ UNITREE_GO2_CFG = UnitreeArticulationCfg(
 )
 
 UNITREE_GO2W_CFG = UnitreeArticulationCfg(
-    # spawn=UnitreeUrdfFileCfg(
-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/go2w_description/urdf/go2w_description.urdf",
-    # ),
-    spawn=UnitreeUsdFileCfg(
-        usd_path=f"{UNITREE_MODEL_DIR}/Go2W/usd/go2w.usd",
+    spawn=_unitree_spawn(
+        usd_rel="Go2W/usd/go2w.usd",
+        urdf_rel="robots/go2w_description/urdf/go2w_description.urdf",
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 0.45),
@@ -176,11 +180,9 @@ UNITREE_GO2W_CFG = UnitreeArticulationCfg(
 )
 
 UNITREE_B2_CFG = UnitreeArticulationCfg(
-    # spawn=UnitreeUrdfFileCfg(
-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/b2_description/urdf/b2_description.urdf",
-    # ),
-    spawn=UnitreeUsdFileCfg(
-        usd_path=f"{UNITREE_MODEL_DIR}/B2/usd/b2.usd",
+    spawn=_unitree_spawn(
+        usd_rel="B2/usd/b2.usd",
+        urdf_rel="robots/b2_description/urdf/b2_description.urdf",
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 0.58),
@@ -215,11 +217,9 @@ UNITREE_B2_CFG = UnitreeArticulationCfg(
 )
 
 UNITREE_H1_CFG = UnitreeArticulationCfg(
-    # spawn=UnitreeUrdfFileCfg(
-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/h1_description/urdf/h1.urdf",
-    # ),
-    spawn=UnitreeUsdFileCfg(
-        usd_path=f"{UNITREE_MODEL_DIR}/H1/h1/usd/h1.usd",
+    spawn=_unitree_spawn(
+        usd_rel="H1/h1/usd/h1.usd",
+        urdf_rel="robots/h1_description/urdf/h1.urdf",
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 1.1),
@@ -300,11 +300,9 @@ UNITREE_H1_CFG = UnitreeArticulationCfg(
 )
 
 UNITREE_G1_23DOF_CFG = UnitreeArticulationCfg(
-    # spawn=UnitreeUrdfFileCfg(
-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_23dof_rev_1_0.urdf",
-    # ),
-    spawn=UnitreeUsdFileCfg(
-        usd_path=f"{UNITREE_MODEL_DIR}/G1/23dof/usd/g1_23dof_rev_1_0/g1_23dof_rev_1_0.usd",
+    spawn=_unitree_spawn(
+        usd_rel="G1/23dof/usd/g1_23dof_rev_1_0/g1_23dof_rev_1_0.usd",
+        urdf_rel="robots/g1_description/g1_23dof_rev_1_0.urdf",
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 0.8),
@@ -399,11 +397,9 @@ UNITREE_G1_23DOF_CFG = UnitreeArticulationCfg(
 )
 
 UNITREE_G1_29DOF_CFG = UnitreeArticulationCfg(
-    # spawn=UnitreeUrdfFileCfg(
-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_29dof_rev_1_0.urdf",
-    # ),
-    spawn=UnitreeUsdFileCfg(
-        usd_path=f"{UNITREE_MODEL_DIR}/G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
+    spawn=_unitree_spawn(
+        usd_rel="G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
+        urdf_rel="robots/g1_description/g1_29dof_rev_1_0.urdf",
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 0.8),
@@ -533,11 +529,9 @@ DAMPING_7520_22 = 2.0 * DAMPING_RATIO * ARMATURE_7520_22 * NATURAL_FREQ  # 6.308
 DAMPING_4010 = 2.0 * DAMPING_RATIO * ARMATURE_4010 * NATURAL_FREQ  # 1.06814150219
 
 UNITREE_G1_29DOF_MIMIC_CFG = UnitreeArticulationCfg(
-    # spawn=UnitreeUrdfFileCfg(
-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_29dof_rev_1_0.urdf",
-    # ),
-    spawn=UnitreeUsdFileCfg(
-        usd_path=f"{UNITREE_MODEL_DIR}/G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
+    spawn=_unitree_spawn(
+        usd_rel="G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
+        urdf_rel="robots/g1_description/g1_29dof_rev_1_0.urdf",
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 0.76),

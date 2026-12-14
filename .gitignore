@@ -8,11 +8,16 @@
 **/*.dmp
 **/.thumbs
 
-# No USD files allowed in the repo
+# Ignore stray USD files outside bundled unitree_model/
 **/*.usd
 **/*.usda
 **/*.usdc
 **/*.usdz
+!unitree_model/**
+!unitree_model/**/*.usd
+!unitree_model/**/*.usda
+!unitree_model/**/*.usdc
+!unitree_model/**/*.usdz
 
 # Python
 .DS_Store
@@ -69,6 +74,11 @@ datasets
 *.obj
 *.mtl
 *.STL
+!unitree_ros/**
+!unitree_ros/**/*.STL
+!unitree_ros/**/*.stl
+!unitree_ros/**/*.obj
+!unitree_ros/**/*.mtl
 **/env.yaml
 
 # Mimic
