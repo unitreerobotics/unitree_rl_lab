@@ -8,6 +8,10 @@ Reinforcement learning training, MuJoCo Sim2Sim verification, and Sim2Real deplo
 
 > **Note:** All bundled robots are supported in training configs and the Web Portal 3D Digital Twin selector, **but end-to-end deployment and the Web Control Portal have been tested on Unitree Go2 only.**
 
+<p align="center">
+  <img src="doc/web_portal.png" alt="Unitree RL Web Control Portal and 3D Digital Twin" width="520" />
+</p>
+
 ---
 
 ## Features
