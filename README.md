@@ -23,11 +23,14 @@ Reinforcement learning training, MuJoCo Sim2Sim verification, and Sim2Real deplo
 
 ### Prerequisites
 - [Isaac Lab](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html) installed in a conda environment (e.g. `env_isaaclab`).
+- [Git LFS](https://git-lfs.com/) installed (`sudo apt install git-lfs && git lfs install`) — required to download the 3D mesh assets (`go2_description/dae/*.dae`) for the Digital Twin.
 
 ### Clone & Install
 ```bash
+git lfs install
 git clone https://github.com/sallu-786/unitree_rl_lab_working_repo.git
 cd unitree_rl_lab_working_repo
+git lfs pull   # ensure large 3D mesh / media assets are downloaded
 
 conda activate env_isaaclab
 ./unitree_rl_lab.sh -i
