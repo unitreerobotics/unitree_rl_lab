@@ -117,6 +117,8 @@ class MotionLoader:
                     max_rows=self.frame_range[1] - self.frame_range[0] + 1,
                 )
             )
+        if motion.ndim != 2 or motion.shape[0] < 2:
+            raise ValueError("Motion input must contain at least two frames.")
         motion = motion.to(torch.float32).to(self.device)
         self.motion_base_poss_input = motion[:, :3]
         self.motion_base_rots_input = motion[:, 3:7]
@@ -131,6 +133,8 @@ class MotionLoader:
         """Interpolates the motion to the output fps."""
         times = torch.arange(0, self.duration, self.output_dt, device=self.device, dtype=torch.float32)
         self.output_frames = times.shape[0]
+        if self.output_frames < 2:
+            raise ValueError("Velocity computation requires at least two frames after resampling.")
         index_0, index_1, blend = self._compute_frame_blend(times)
         self.motion_base_poss = self._lerp(
             self.motion_base_poss_input[index_0],
@@ -186,6 +190,11 @@ class MotionLoader:
         Returns:
             shape (B, 3).
         """
+        if rotations.shape[0] == 2:
+            # Use the only interval at both endpoints, as torch.gradient does for positions.
+            q_rel = quat_mul(rotations[1:], quat_conjugate(rotations[:1]))
+            return (axis_angle_from_quat(q_rel) / dt).repeat(2, 1)
+
         q_prev, q_next = rotations[:-2], rotations[2:]
         q_rel = quat_mul(q_next, quat_conjugate(q_prev))  # shape (B−2, 4)
 
